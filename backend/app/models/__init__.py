@@ -1,5 +1,6 @@
 """ORM models. Importing this package registers every table on `Base.metadata`."""
 
+from app.models.assistant import Conversation, ConversationMessage
 from app.models.entities import (
     Commitment,
     Event,
@@ -26,6 +27,8 @@ __all__ = [
     "ENTITY_MODELS",
     "Activity",
     "Commitment",
+    "Conversation",
+    "ConversationMessage",
     "EntityLink",
     "Event",
     "EventAttendee",

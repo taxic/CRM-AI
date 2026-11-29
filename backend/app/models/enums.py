@@ -124,3 +124,11 @@ class ActivityAction(StrEnum):
     created = "created"
     updated = "updated"
     deleted = "deleted"
+
+
+class MessageRole(StrEnum):
+    """A message in an assistant conversation."""
+
+    user = "user"
+    assistant = "assistant"
+    tool = "tool"

@@ -9,12 +9,13 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api import calendar, entities, health, provenance
+from app.api import assistant, calendar, entities, health, provenance
 from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging, request_id_var
 from app.db.session import Database
 from app.llm.base import ModelProvider
+from app.llm.capabilities import CapabilityCache
 from app.llm.service import build_provider
 
 logger = logging.getLogger("app")
@@ -34,6 +35,7 @@ def create_app(
         app.state.settings = settings
         app.state.db = db or Database(settings)
         app.state.model_provider = model_provider or build_provider(settings)
+        app.state.capabilities = CapabilityCache()
         logger.info(
             "Starting %s v%s (env=%s, provider=%s at %s, cloud_models_enabled=%s)",
             settings.app_name,
@@ -89,6 +91,7 @@ def create_app(
         app.include_router(router)
     app.include_router(provenance.router)
     app.include_router(calendar.router)
+    app.include_router(assistant.router)
     return app
 
 

@@ -7,12 +7,12 @@ nothing important gets lost.
 It runs entirely on infrastructure you control. Local models via
 [Ollama](https://ollama.com) are the default; no cloud AI is used.
 
-> **Status: Phase 3 (tasks and calendar).** The stack runs end to end and
-> reports the health of the API, database and local model runtime. You can
-> create, view, edit and complete tasks, and keep a calendar of events with
-> time zones and repeats, in the web UI. Everything is stored with provenance
-> and a full audit trail behind a REST API. The AI agent arrives in Phase 4;
-> see [docs/roadmap.md](docs/roadmap.md).
+> **Status: Phase 4 (AI foundation).** The stack runs end to end. You can
+> manage tasks and a calendar with time zones and repeats in the web UI, and
+> talk to an assistant running on your local Ollama model: it answers
+> questions about your tasks, calendar, people, projects and commitments, and
+> creates or updates tasks through the same validated, audited operations as
+> the UI. See [docs/roadmap.md](docs/roadmap.md).
 
 ## What's in the box
 
@@ -94,6 +94,69 @@ Check from the command line:
 make models          # same as: curl http://127.0.0.1:8000/api/health/ollama
 ```
 
+## Trying the assistant
+
+The assistant needs one chat model. Tool calling matters most: it is how the
+model looks things up and creates or updates tasks. Suggested starting points
+(pick by your hardware; all are explicit downloads you run yourself):
+
+| Model | Download | Memory needed (roughly) | Notes |
+| --- | --- | --- | --- |
+| `qwen3:8b` | ~5 GB | 8 GB+ RAM, or a GPU with 8 GB | Recommended. Good tool calling. Thinks before answering, which is slow on CPU; see `OLLAMA_THINK` |
+| `qwen3:4b` | ~2.5 GB | 6 GB RAM | Same family, faster, a little less reliable |
+| `llama3.1:8b` | ~5 GB | 8 GB+ RAM | No thinking step, so quicker on CPU |
+| `llama3.2:3b` | ~2 GB | 4 GB RAM | Very small machines; expect more mistakes |
+
+On a headless server with Ollama installed natively:
+
+```bash
+ollama pull qwen3:8b
+ollama run qwen3:8b "Say hello"            # optional: check it loads and answers
+
+# in .env
+MODEL_CHAT=qwen3:8b
+OLLAMA_BASE_URL=http://host.docker.internal:11434
+# On CPU-only servers, turning thinking off makes qwen3 much faster:
+# OLLAMA_THINK=false
+
+docker compose up -d --build              # rebuilds and runs the new migration
+```
+
+With Ollama in Docker instead: `make up-ollama`, then
+`make pull-model MODEL=qwen3:8b`, and set `OLLAMA_BASE_URL=http://ollama:11434`.
+
+Then open http://localhost:3000/assistant. Before the first message the
+backend runs two tiny live tests on the model: can it call a tool with the
+right arguments, and can it return JSON matching a schema. The result picks
+how the assistant works, and the page shows it:
+
+| Mode | When | What it can do |
+| --- | --- | --- |
+| Tool calling | Tool test passed | Look things up and create/update tasks using native tool calls |
+| JSON actions | Only the JSON test passed | The same, through structured JSON replies (less reliable) |
+| Answers only | Neither passed | Answer from a snapshot of your data; no lookups, no changes |
+
+Things to try: "What's overdue?", "What's on this week?", "Remind me to send
+the Acme invoice by Friday 5pm, high priority", "I've finished the quarterly
+report". Every change appears in the activity log with actor `assistant`, and
+the task page says "created by assistant".
+
+From the command line:
+
+```bash
+API=http://127.0.0.1:8000/api
+curl -s $API/assistant/status                       # model, mode, test results
+curl -s -X POST $API/assistant/capabilities/test    # re-run the capability tests
+curl -s -X POST $API/assistant/chat -H 'content-type: application/json' \
+  -d '{"message": "What is due this week?", "timezone": "Europe/London"}'
+```
+
+If something is wrong, the error says what: `model_not_configured`,
+`model_not_installed` (with the `ollama pull` command), `model_unavailable`
+(Ollama not reachable) or `model_timeout` (raise `OLLAMA_TIMEOUT_SECONDS`; the
+first request after a restart also loads the model into memory, which can take
+a minute on CPU).
+
 ## Using the data API
 
 Interactive docs for every endpoint are at http://localhost:8000/docs. A quick
@@ -131,8 +194,14 @@ the full list with comments. The important ones:
 | `OLLAMA_HEALTH_TIMEOUT_SECONDS` | `5` | Timeout for health checks |
 | `MODEL_CHAT` / `MODEL_EXTRACTION` / `MODEL_EMBEDDING` | unset | Model per workload |
 | `CLOUD_MODELS_ENABLED` | `false` | Cloud providers are not implemented; stays off |
+| `OLLAMA_THINK` | unset | `false` turns off the thinking step of reasoning models (faster on CPU) |
+| `ASSISTANT_MODE` | `auto` | `auto` picks from the capability tests; `tools`, `json` or `chat_only` forces a mode |
+| `ASSISTANT_ALLOW_WRITES` | `true` | `false` makes the assistant read-only |
+| `ASSISTANT_MAX_STEPS` | `6` | Most model calls for one message (stops a looping model) |
+| `ASSISTANT_HISTORY_MESSAGES` | `20` | Earlier messages of a chat sent back to the model |
+| `ASSISTANT_TEMPERATURE` | `0.2` | Lower is more predictable |
 | `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `text` | `json` for structured logs |
-| `DEFAULT_TIMEZONE` | `UTC` | Time zone the UI uses until it detects your browser's |
+| `DEFAULT_TIMEZONE` | `UTC` | Time zone the UI uses until it detects your browser's, and the assistant's fallback |
 
 ## Development
 
@@ -185,6 +254,10 @@ make restore FILE=backups/opsys-<timestamp>.dump   # replaces all current data
   network until authentication is added (planned).
 * `.env` is git-ignored. Secrets are never sent to models.
 * No cloud model is used, and personal data never leaves the machine.
+* The assistant can only use the tools listed at `/api/assistant/status`:
+  read tools, plus create/update task when writes are allowed. It cannot
+  delete anything or edit people, projects or events, and it never sees
+  configuration or credentials.
 
 ## Stopping
 

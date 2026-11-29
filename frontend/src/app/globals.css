@@ -590,3 +590,136 @@ textarea {
     padding: 2px;
   }
 }
+
+/* --- Assistant ----------------------------------------------------------- */
+
+.assistant-layout {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 760px) {
+  .assistant-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .conversations {
+    order: 2;
+  }
+}
+.conversations ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.conversations li a {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conversations li a:hover,
+.conversations li a.active {
+  background: var(--accent-bg);
+}
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.model-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--muted-bg);
+}
+.model-banner.warn {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+.model-banner p {
+  margin: 4px 0 0;
+}
+.chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chat-empty ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+.bubble {
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.bubble-text {
+  white-space: pre-wrap;
+}
+.bubble-user {
+  align-self: flex-end;
+  background: var(--accent-bg);
+  white-space: pre-wrap;
+}
+.bubble-assistant {
+  align-self: flex-start;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.chat-pending {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.actions {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0 0 6px;
+  border-bottom: 1px dashed var(--border);
+  font-size: 0.85rem;
+}
+.action {
+  color: var(--good-fg);
+}
+.action-failed {
+  color: var(--muted);
+}
+.action a {
+  color: inherit;
+}
+.chat-form {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.chat-form textarea {
+  flex: 1 1 260px;
+  min-width: 0;
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  resize: vertical;
+}
+.chat-form .form-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+.chat-delete {
+  margin: 0;
+}

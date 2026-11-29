@@ -5,12 +5,18 @@ This module never pulls (downloads) models. Installation is explicit and
 done by the user, e.g. `docker compose exec ollama ollama pull <model>`.
 """
 
+import json
 import logging
+import re
 import time
+from typing import Any
 
 import httpx
 
 from app.llm.base import (
+    CapabilityNotSupportedError,
+    ChatMessage,
+    ChatResult,
     ModelCapabilities,
     ModelInfo,
     ModelNotFoundError,
@@ -19,9 +25,15 @@ from app.llm.base import (
     ProviderHealth,
     ProviderTimeoutError,
     ProviderUnavailableError,
+    ToolCall,
+    ToolSpec,
 )
 
 logger = logging.getLogger(__name__)
+
+# Some reasoning models put their reasoning inline instead of in the
+# separate `thinking` field. It is never shown as part of the answer.
+_THINK_BLOCK = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
 
 
 class OllamaProvider(ModelProvider):
@@ -33,10 +45,12 @@ class OllamaProvider(ModelProvider):
         *,
         timeout_seconds: float = 120.0,
         health_timeout_seconds: float = 5.0,
+        think: bool | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.health_timeout_seconds = health_timeout_seconds
+        self.think = think
         self._client = httpx.AsyncClient(
             base_url=self.base_url, timeout=timeout_seconds, transport=transport
         )
@@ -128,8 +142,99 @@ class OllamaProvider(ModelProvider):
             raw=caps,
         )
 
+    async def chat(
+        self,
+        model: str,
+        messages: list[ChatMessage],
+        *,
+        tools: list[ToolSpec] | None = None,
+        response_schema: dict[str, Any] | None = None,
+        temperature: float | None = None,
+    ) -> ChatResult:
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": [_to_ollama_message(m) for m in messages],
+            "stream": False,
+        }
+        if tools:
+            body["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.parameters,
+                    },
+                }
+                for t in tools
+            ]
+        if response_schema is not None:
+            body["format"] = response_schema
+        if self.think is not None:
+            body["think"] = self.think
+        if temperature is not None:
+            body["options"] = {"temperature": temperature}
+
+        response = await self._request("POST", "/api/chat", json=body)
+        if response.is_error:
+            raise _chat_error(model, response)
+        data = response.json()
+        raw = data.get("message") or {}
+        message = ChatMessage(
+            role="assistant",
+            content=_THINK_BLOCK.sub("", raw.get("content") or "").strip(),
+            tool_calls=[_parse_tool_call(c) for c in raw.get("tool_calls") or []],
+        )
+        total_ns = data.get("total_duration")
+        return ChatResult(
+            message=message,
+            model=data.get("model") or model,
+            duration_ms=round(total_ns / 1e6, 1) if isinstance(total_ns, int) else None,
+            prompt_tokens=data.get("prompt_eval_count"),
+            completion_tokens=data.get("eval_count"),
+        )
+
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+def _to_ollama_message(message: ChatMessage) -> dict[str, Any]:
+    out: dict[str, Any] = {"role": message.role, "content": message.content}
+    if message.tool_calls:
+        out["tool_calls"] = [
+            {"function": {"name": c.name, "arguments": c.arguments}} for c in message.tool_calls
+        ]
+    if message.tool_name:
+        out["tool_name"] = message.tool_name
+    return out
+
+
+def _parse_tool_call(raw: dict[str, Any]) -> ToolCall:
+    fn = raw.get("function") or {}
+    args = fn.get("arguments") or {}
+    if isinstance(args, str):
+        # Some versions and models send the arguments as a JSON string.
+        try:
+            args = json.loads(args)
+        except ValueError:
+            args = {"_unparsed": args}
+    if not isinstance(args, dict):
+        args = {"_unparsed": args}
+    return ToolCall(name=str(fn.get("name") or ""), arguments=args)
+
+
+def _chat_error(model: str, response: httpx.Response) -> ModelProviderError:
+    try:
+        detail = str(response.json().get("error") or "")
+    except ValueError:
+        detail = response.text[:300]
+    if response.status_code == 404:
+        return ModelNotFoundError(f"Model '{model}' is not installed in Ollama")
+    if "does not support" in detail:
+        return CapabilityNotSupportedError(detail)
+    return ModelProviderError(
+        f"Ollama /api/chat returned HTTP {response.status_code}: {detail or 'no detail'}"
+    )
 
 
 def model_is_installed(configured: str, installed: list[str]) -> bool:

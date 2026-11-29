@@ -126,7 +126,13 @@ export function errorMessage(status: number, body: unknown): string {
 
 export async function request<T>(
   path: string,
-  init: { method?: string; body?: unknown; query?: Record<string, string | string[] | undefined> } = {},
+  init: {
+    method?: string;
+    body?: unknown;
+    query?: Record<string, string | string[] | undefined>;
+    /** Defaults to 10 s. Model calls need much longer. */
+    timeoutMs?: number;
+  } = {},
   fetchImpl: typeof fetch = fetch,
   base: string = backendUrl(),
 ): Promise<Result<T>> {
@@ -143,7 +149,7 @@ export async function request<T>(
       headers: init.body === undefined ? undefined : { "content-type": "application/json" },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       cache: "no-store",
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(init.timeoutMs ?? 10_000),
     });
     if (res.status === 204) return { ok: true, data: undefined as T };
     const body: unknown = await res.json().catch(() => null);

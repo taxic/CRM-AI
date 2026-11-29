@@ -42,12 +42,16 @@ def make_settings(**overrides) -> Settings:
 class FakeOllama:
     """In-memory stand-in for the Ollama HTTP API."""
 
-    def __init__(self, models=None, capabilities=None, down=False, timeout=False):
+    def __init__(self, models=None, capabilities=None, down=False, timeout=False, chat=None):
         self.models = models if models is not None else []
         self.capabilities = capabilities or {}
         self.down = down
         self.timeout = timeout
         self.requests: list[str] = []
+        # Called with the JSON body of each /api/chat request; returns either
+        # an httpx.Response or the "message" dict of a successful reply.
+        self.chat = chat
+        self.chat_bodies: list[dict] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(f"{request.method} {request.url.path}")
@@ -78,6 +82,23 @@ class FakeOllama:
                 json={
                     "capabilities": self.capabilities.get(name, ["completion"]),
                     "model_info": {"test.context_length": 8192},
+                },
+            )
+        if path == "/api/chat" and self.chat is not None:
+            body = json.loads(request.content)
+            self.chat_bodies.append(body)
+            result = self.chat(body)
+            if isinstance(result, httpx.Response):
+                return result
+            return httpx.Response(
+                200,
+                json={
+                    "model": body["model"],
+                    "message": {"role": "assistant", "content": "", **result},
+                    "done": True,
+                    "total_duration": 5_000_000,
+                    "prompt_eval_count": 10,
+                    "eval_count": 5,
                 },
             )
         return httpx.Response(404)
