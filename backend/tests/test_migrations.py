@@ -18,4 +18,4 @@ def test_downgrade_and_upgrade_round_trip():
         run_alembic("downgrade", "0001_baseline")
     finally:
         run_alembic("upgrade", "head")
-    assert "0002_core_data_model" in run_alembic("current").stdout
+    assert "0003_event_tz_recurrence" in run_alembic("current").stdout

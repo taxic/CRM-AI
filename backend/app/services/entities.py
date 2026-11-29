@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import InvalidDataError
@@ -138,7 +138,12 @@ class EventService(EntityService[Event]):
                 )
             )
         if f.window_start:
-            clauses.append(func.coalesce(Event.ends_at, Event.starts_at) >= f.window_start)
+            clauses.append(
+                or_(
+                    func.coalesce(Event.ends_at, Event.starts_at) >= f.window_start,
+                    Event.recurrence_rule.is_not(None),
+                )
+            )
         if f.window_end:
             clauses.append(Event.starts_at < f.window_end)
         return clauses

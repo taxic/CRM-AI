@@ -7,12 +7,12 @@ nothing important gets lost.
 It runs entirely on infrastructure you control. Local models via
 [Ollama](https://ollama.com) are the default; no cloud AI is used.
 
-> **Status: Phase 2 (core data model).** The stack runs end to end, reports
-> the health of the API, database and local model runtime, and stores people,
-> projects, tasks, events, commitments and interactions with their
-> relationships, provenance and a full audit trail, through a REST API. The
-> task/calendar UI and the AI agent arrive in later phases; see
-> [docs/roadmap.md](docs/roadmap.md).
+> **Status: Phase 3 (tasks and calendar).** The stack runs end to end and
+> reports the health of the API, database and local model runtime. You can
+> create, view, edit and complete tasks, and keep a calendar of events with
+> time zones and repeats, in the web UI. Everything is stored with provenance
+> and a full audit trail behind a REST API. The AI agent arrives in Phase 4;
+> see [docs/roadmap.md](docs/roadmap.md).
 
 ## What's in the box
 
@@ -54,8 +54,13 @@ its systemd unit) and keep the port firewalled from the outside.
 docker compose --profile ollama up -d --build    # or: make up-ollama
 ```
 
-Open http://localhost:3000. You should see the API and PostgreSQL as **OK**,
-and Ollama as reachable but **Degraded** until you configure a model.
+Open http://localhost:3000. **Tasks** and **Calendar** are ready to use. On
+**System status** you should see the API and PostgreSQL as **OK**, and Ollama
+as reachable but **Degraded** until you configure a model.
+
+Times are shown in your browser's time zone, detected automatically. Events
+remember the zone they were scheduled in, so a weekly 09:00 meeting in London
+stays at 09:00 London time across daylight-saving changes.
 
 The application starts without any model installed, and never downloads one
 on its own.
@@ -102,6 +107,12 @@ curl -s -X POST $API/sources -H 'content-type: application/json' \
 curl -s -X POST $API/commitments -H 'content-type: application/json' \
   -d '{"title": "Send the deck", "direction": "outgoing", "due_at": "2026-12-04T17:00:00Z", "source_id": "<source id>"}'
 curl -s "$API/activity?limit=5"      # what changed, and who changed it
+
+# A weekly meeting at 09:00 London time, and everything in December.
+curl -s -X POST $API/events -H 'content-type: application/json' \
+  -d '{"title": "Team sync", "starts_at": "2026-12-07T09:00:00Z", "ends_at": "2026-12-07T09:30:00Z",
+       "timezone": "Europe/London", "recurrence_rule": "FREQ=WEEKLY;BYDAY=MO"}'
+curl -s "$API/calendar?start=2026-12-01T00:00:00Z&end=2027-01-01T00:00:00Z"
 ```
 
 What each entity holds, how relationships and provenance work, and every
@@ -121,6 +132,7 @@ the full list with comments. The important ones:
 | `MODEL_CHAT` / `MODEL_EXTRACTION` / `MODEL_EMBEDDING` | unset | Model per workload |
 | `CLOUD_MODELS_ENABLED` | `false` | Cloud providers are not implemented; stays off |
 | `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `text` | `json` for structured logs |
+| `DEFAULT_TIMEZONE` | `UTC` | Time zone the UI uses until it detects your browser's |
 
 ## Development
 

@@ -14,8 +14,9 @@ with each phase; decisions that are hard to reverse are listed at the end.
                 └── HTTP ──► ollama (:11434, host install or `ollama` compose profile)
 ```
 
-* **frontend** renders the dashboard. It calls the backend's REST API from
-  Next.js server components, so the browser never needs direct access to the
+* **frontend** renders the task list, calendar and status dashboard. It reads
+  from the backend's REST API in Next.js server components and writes through
+  Next.js server actions, so the browser never needs direct access to the
   backend. It contains no business logic and never talks to Ollama.
 * **backend** owns all business logic, data access and model access. Its API
   is documented by OpenAPI at `/docs` (Swagger UI) and `/openapi.json`.
@@ -46,7 +47,10 @@ backend/app/
   api/health.py    /api/health, /api/health/db, /api/health/ollama, /api/status
   api/entities.py  CRUD routes for people, projects, tasks, events, commitments, interactions
   api/provenance.py sources, links, activity log
-backend/alembic/   migrations: 0001_baseline (empty), 0002_core_data_model
+  api/calendar.py  /api/calendar: event occurrences and tasks due in a range
+  services/recurrence.py  time zones and repeat expansion (pure functions)
+backend/alembic/   migrations: 0001_baseline (empty), 0002_core_data_model,
+                   0003_event_tz_recurrence
 ```
 
 ## Health API
@@ -156,10 +160,53 @@ Filters: tasks by `status` (repeatable), `priority`, `project_id`,
 | `POST /api/links`, `GET /api/links?entity_type=&entity_id=`, `GET/DELETE /api/links/{id}` | Link entities; list links touching an entity at either end. A duplicate link is 409 |
 | `GET /api/links/relations` | Suggested relation vocabulary |
 | `GET /api/activity?entity_type=&entity_id=&actor=` | Audit log, newest first |
+| `GET /api/calendar?start=&end=` | Event occurrences (repeats expanded) and tasks due in a range; see below |
 
 All timestamps in requests must include a timezone offset (`Z` or `+02:00`);
 naive timestamps are rejected. Unknown fields in a request body are rejected.
 Full schemas are in the OpenAPI docs at `/docs`.
+
+## Tasks and calendar (Phase 3)
+
+**Time zones.** Every instant is stored in UTC. An event also stores the IANA
+zone it was scheduled in (`timezone`, default `UTC`). The frontend detects the
+viewer's zone in the browser, keeps it in a `tz` cookie (fallback:
+`DEFAULT_TIMEZONE` for the frontend, then UTC), shows every time in that zone,
+and converts form input from wall-clock time to UTC before calling the API.
+
+* Timed events are placed on the viewer's days. An event booked for 10:00 in
+  London appears at 05:00 for a viewer in New York.
+* All-day events cover whole days in their own zone, with an exclusive end
+  (`ends_at` is the next midnight), and keep their dates wherever they are
+  viewed from.
+* A task due date without a time is stored as 23:59 in the viewer's zone, and
+  shown as just the date.
+
+**Repeats.** `recurrence_rule` holds an RFC 5545 RRULE without DTSTART (for
+example `FREQ=WEEKLY;BYDAY=MO`). DAILY, WEEKLY, MONTHLY and YEARLY are
+accepted; `UNTIL` is a local date or time in the event's zone. Repeats are
+expanded on the event's wall clock (python-dateutil), so a 09:00 meeting stays
+at 09:00 local time across daylight-saving changes. Editing or deleting an
+event applies to the whole series; single-occurrence exceptions (EXDATE,
+RECURRENCE-ID) are not supported yet. The form offers presets (daily,
+weekdays, weekly, monthly, yearly, with an optional end date) and keeps any
+other rule it receives unchanged.
+
+**Calendar endpoint.** `GET /api/calendar?start=&end=` (range up to 400 days)
+returns `occurrences` (one per event repeat that overlaps the range, ordered by
+start) and `tasks` (due in the range, cancelled excluded) as separate lists,
+because tasks and events stay distinct. Results are capped at 2000 occurrences
+and 500 tasks, with `truncated: true` when the cap is reached. Event ends are
+exclusive: an event ending exactly at the range start is not included. The
+`/api/events` list still returns series, not occurrences; with a window filter
+it includes every repeating series that starts before `window_end`.
+
+**UI.** `/tasks` has quick add, one-click completion, Open/Done tabs, search
+and groups (overdue, today, upcoming, no due date); `/tasks/{id}` edits or
+deletes a task. `/calendar` has week and month views showing event occurrences
+and tasks due; `/calendar/events/new` and `/calendar/events/{id}` create, edit
+and delete events. Deleting asks for a second click and is recorded in the
+activity log like every other change.
 
 ## Model layer
 
@@ -231,7 +278,8 @@ Provider errors are typed (`ProviderUnavailableError`, `ProviderTimeoutError`,
 * Authentication. The stack binds to localhost only. Auth is required before
   exposing it on a network and is planned alongside Phase 3/4 when there is
   user data to protect.
-* Recurring events, reminders and calendar sync (Phase 3 and later).
+* Reminders and notifications (Phase 6) and external calendar sync (Phase 7).
+* Editing a single occurrence of a repeating event.
 * Semantic search (pgvector) over records (Phase 5).
 
 Database backups: `make backup` writes a `pg_dump` to `backups/`; `make

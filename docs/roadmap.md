@@ -7,8 +7,8 @@ the previous one is complete and verified.
 | --- | --- | --- |
 | 1. Foundation | Repo structure, backend + frontend, Docker Compose, PostgreSQL, Ollama connectivity and model selection, config, logging, errors, tests, docs | **Done** |
 | 2. Core data model | People, tasks, projects, events, commitments, interactions, relationships; timestamps, status and provenance | **Done** |
-| 3. Calendar and tasks | Create, view, update and complete tasks and events | Next |
-| 4. AI foundation | One agent on Ollama: understand requests, retrieve context, create/update tasks through validated operations; capability tests before relying on tool calling | |
+| 3. Calendar and tasks | Create, view, update and complete tasks and events | **Done** |
+| 4. AI foundation | One agent on Ollama: understand requests, retrieve context, create/update tasks through validated operations; capability tests before relying on tool calling | Next |
 | 5. Memory and context | Contextual retrieval (pgvector), structured memory, provenance | |
 | 6. Automation | Background execution, scheduling, triggers, retries, reminders (APScheduler first) | |
 | 7. Integrations | MCP client support and integration management; one integration first | |
@@ -23,11 +23,22 @@ the previous one is complete and verified.
 
 ## Phase 2 known gaps
 
-* The data API has no UI yet; Phase 3 adds task and calendar screens.
-* Events have no recurrence, time zone of origin or reminders yet.
+* ~~The data API has no UI yet.~~ Phase 3 added task and calendar screens.
+* ~~Events have no recurrence or time zone of origin.~~ Added in Phase 3. Reminders come with automation (Phase 6).
 * People have a single email and phone; multiple identities per person (for
   matching senders across services) come with integrations in Phase 7.
 * Link endpoints are validated by the service layer, not by foreign keys, so
   rows written to the database by hand bypass that check.
 * Lists return at most 200 items per page; `GET /api/sources/{id}` lists at
   most 200 derived records per entity type.
+
+## Phase 3 known gaps
+
+* Repeating events are edited and deleted as a whole series; changing or
+  skipping one occurrence is not supported yet.
+* The week view is a list per day, not an hourly time grid.
+* Tasks and events are not linked from the UI yet (the API supports links);
+  people, projects, commitments and interactions still have no screens.
+* The task list shows at most 200 open tasks.
+* No reminders or notifications yet (Phase 6), and no sync with external
+  calendars (Phase 7).

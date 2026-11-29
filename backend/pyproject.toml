@@ -12,6 +12,9 @@ dependencies = [
     "asyncpg>=0.29",
     "alembic>=1.13",
     "httpx>=0.27,<1.0",
+    "python-dateutil>=2.9,<3",
+    # IANA time zone data, so zoneinfo works even where the OS has none.
+    "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]
