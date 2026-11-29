@@ -1,12 +1,15 @@
 """Provider-neutral types for the model layer.
 
-Deliberately small: only what Phase 1 needs (availability and model
-discovery) plus capability flags, so later phases do not assume every model
-can do tool calling, structured output or embeddings.
+Deliberately small: availability, model discovery, capability flags and a
+single non-streaming chat call. Tool definitions and structured-output
+schemas are plain JSON Schema, so nothing here is tied to one provider, and
+no caller may assume a model supports tools or structured output without
+checking (see app/llm/capabilities.py).
 """
 
 from abc import ABC, abstractmethod
 from enum import StrEnum
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -31,6 +34,10 @@ class ProviderTimeoutError(ModelProviderError):
 
 class ModelNotFoundError(ModelProviderError):
     """The requested model is not installed on the provider."""
+
+
+class CapabilityNotSupportedError(ModelProviderError):
+    """The model rejected a feature it does not support (e.g. tools)."""
 
 
 class ModelInfo(BaseModel):
@@ -66,6 +73,35 @@ class ProviderHealth(BaseModel):
     error: str | None = None
 
 
+class ToolSpec(BaseModel):
+    """A function the model may ask the application to run."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any] = Field(description="JSON Schema of the arguments object")
+
+
+class ToolCall(BaseModel):
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class ChatMessage(BaseModel):
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str = ""
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+    # For role="tool": which tool produced this result.
+    tool_name: str | None = None
+
+
+class ChatResult(BaseModel):
+    message: ChatMessage
+    model: str
+    duration_ms: float | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+
+
 class ModelProvider(ABC):
     name: str
 
@@ -80,6 +116,24 @@ class ModelProvider(ABC):
     @abstractmethod
     async def get_capabilities(self, model: str) -> ModelCapabilities:
         """Describe a model's capabilities. Raises ModelNotFoundError if absent."""
+
+    @abstractmethod
+    async def chat(
+        self,
+        model: str,
+        messages: list[ChatMessage],
+        *,
+        tools: list[ToolSpec] | None = None,
+        response_schema: dict[str, Any] | None = None,
+        temperature: float | None = None,
+    ) -> ChatResult:
+        """One chat turn, not streamed.
+
+        `tools` enables native tool calling; `response_schema` asks for JSON
+        matching that schema. Raises CapabilityNotSupportedError when the
+        model refuses a feature, and the other ModelProviderError subclasses
+        for availability problems.
+        """
 
     async def aclose(self) -> None:  # pragma: no cover - optional hook
         return None

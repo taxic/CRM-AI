@@ -1,0 +1,562 @@
+"""The assistant's tools: the only way it can read or change application data.
+
+Each tool is a small, typed wrapper around the service layer:
+
+* Arguments are validated by a Pydantic model before anything runs. A bad
+  argument becomes an error message the model can read and correct.
+* Writes go through the same services as the REST API, acting as
+  `Actor.assistant`, so they are validated and land in the activity log.
+* Every call runs in a savepoint: a failed call leaves no partial changes.
+
+Permission tiers:
+
+    read       runs automatically
+    write      runs automatically and is audited; disabled entirely with
+               ASSISTANT_ALLOW_WRITES=false
+    (absent)   anything not registered here, such as deleting records or
+               editing people and events, is simply not possible for the model
+
+Tools never see credentials, settings or raw SQL.
+"""
+
+import json
+import logging
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+from enum import StrEnum
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from sqlalchemy import String, cast, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.llm.base import ToolSpec
+from app.models import Task
+from app.models.enums import (
+    Actor,
+    CommitmentDirection,
+    CommitmentStatus,
+    EntityType,
+    Priority,
+    TaskStatus,
+)
+from app.schemas import entities as s
+from app.schemas.calendar import CalendarQuery
+from app.services import calendar as calendar_service
+from app.services import entities as svc
+
+logger = logging.getLogger(__name__)
+
+ACTOR = Actor.assistant
+OPEN_STATUSES = [TaskStatus.todo, TaskStatus.in_progress, TaskStatus.waiting]
+END_OF_DAY = time(23, 59)  # same convention as the web UI: a date alone means end of day
+MAX_RESULTS = 25
+
+
+class Permission(StrEnum):
+    read = "read"
+    write = "write"
+
+
+@dataclass
+class ToolContext:
+    session: AsyncSession
+    tz: ZoneInfo
+    now: datetime
+
+
+@dataclass
+class ToolOutcome:
+    """What a tool returns: `data` goes back to the model, the rest to the user."""
+
+    data: Any
+    summary: str
+    entity_type: EntityType | None = None
+    entity_id: uuid.UUID | None = None
+
+
+class ToolError(Exception):
+    """A problem the model caused and can fix (bad id, invalid value...)."""
+
+
+class ToolArgs(BaseModel):
+    # Models often add stray keys; ignoring them is safer than failing.
+    model_config = ConfigDict(extra="ignore")
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    args: type[ToolArgs]
+    permission: Permission
+    run: Callable[[ToolContext, Any], Awaitable[ToolOutcome]]
+    spec: ToolSpec = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.spec = ToolSpec(
+            name=self.name,
+            description=self.description,
+            parameters=simplify_schema(self.args.model_json_schema()),
+        )
+
+
+# --- helpers ----------------------------------------------------------------
+
+
+def simplify_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Make a Pydantic JSON Schema easier for small models: inline enums, drop
+    titles, and turn `anyOf [X, null]` into plain X (optional = not required)."""
+    defs = schema.pop("$defs", {})
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, list):
+            return [walk(n) for n in node]
+        if not isinstance(node, dict):
+            return node
+        if "$ref" in node:
+            target = defs[node["$ref"].rsplit("/", 1)[-1]]
+            return walk({**target, **{k: v for k, v in node.items() if k != "$ref"}})
+        if "anyOf" in node:
+            options = [o for o in node["anyOf"] if o.get("type") != "null"]
+            if len(options) == 1:
+                return walk({**{k: v for k, v in node.items() if k != "anyOf"}, **options[0]})
+        out = {}
+        for key, value in node.items():
+            if key == "properties":  # a map of field names: keep every name
+                out[key] = {name: walk(sub) for name, sub in value.items()}
+            elif key not in ("title", "default"):
+                out[key] = walk(value)
+        return out
+
+    return walk(schema)
+
+
+def parse_when(value: str, tz: ZoneInfo) -> datetime:
+    """Accept ISO date-times with or without offset, or a plain date.
+
+    A time without an offset is local to the user's time zone; a date alone
+    means the end of that day.
+    """
+    text = value.strip()
+    try:
+        if len(text) == 10:
+            return datetime.combine(date.fromisoformat(text), END_OF_DAY, tzinfo=tz)
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(
+            f"'{value}' is not a date or date-time; use YYYY-MM-DD or YYYY-MM-DDTHH:MM"
+        ) from exc
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=tz)
+
+
+def local(dt: datetime | None, tz: ZoneInfo) -> str | None:
+    return dt.astimezone(tz).strftime("%Y-%m-%d %H:%M %a") if dt else None
+
+
+def task_view(task: Task, tz: ZoneInfo) -> dict[str, Any]:
+    return {
+        "id": str(task.id),
+        "title": task.title,
+        "status": task.status.value,
+        "priority": task.priority.value,
+        "due": local(task.due_at, tz),
+        "project_id": str(task.project_id) if task.project_id else None,
+        "description": (task.description or "")[:300] or None,
+    }
+
+
+async def resolve_task_id(session: AsyncSession, ref: str) -> uuid.UUID:
+    """A full task id, or an unambiguous prefix of at least 6 characters."""
+    ref = ref.strip().lower()
+    try:
+        return uuid.UUID(ref)
+    except ValueError:
+        pass
+    if len(ref) < 6 or not all(c in "0123456789abcdef-" for c in ref):
+        raise ToolError(f"'{ref}' is not a task id; use the id from search_tasks")
+    matches = list(
+        await session.scalars(select(Task.id).where(cast(Task.id, String).like(f"{ref}%")).limit(2))
+    )
+    if not matches:
+        raise ToolError(f"No task with id starting '{ref}'")
+    if len(matches) > 1:
+        raise ToolError(f"Several tasks start with '{ref}'; give the full id")
+    return matches[0]
+
+
+# --- read tools ---------------------------------------------------------------
+
+
+class SearchTasksArgs(ToolArgs):
+    query: str | None = Field(default=None, description="Words to look for in title or description")
+    status: Literal["open", "done", "cancelled", "all"] = Field(
+        default="open", description="open = to do, in progress or waiting"
+    )
+    due_before: str | None = Field(default=None, description="YYYY-MM-DD or YYYY-MM-DDTHH:MM")
+    due_after: str | None = Field(default=None, description="YYYY-MM-DD or YYYY-MM-DDTHH:MM")
+    limit: int = Field(default=10, ge=1, le=MAX_RESULTS)
+
+
+async def search_tasks(ctx: ToolContext, a: SearchTasksArgs) -> ToolOutcome:
+    statuses = {
+        "open": OPEN_STATUSES,
+        "done": [TaskStatus.done],
+        "cancelled": [TaskStatus.cancelled],
+        "all": None,
+    }[a.status]
+    try:
+        filters = s.TaskFilters(
+            q=a.query or None,
+            status=statuses,
+            due_before=parse_when(a.due_before, ctx.tz) if a.due_before else None,
+            due_after=parse_when(a.due_after, ctx.tz) if a.due_after else None,
+            limit=a.limit,
+        )
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    items, total = await svc.tasks.list(ctx.session, filters)
+    return ToolOutcome(
+        data={"total": total, "tasks": [task_view(t, ctx.tz) for t in items]},
+        summary=f"Found {total} task{'s' if total != 1 else ''}",
+    )
+
+
+class CalendarArgs(ToolArgs):
+    start_date: str = Field(description="First day, YYYY-MM-DD")
+    end_date: str = Field(description="Last day (inclusive), YYYY-MM-DD")
+
+
+async def get_calendar(ctx: ToolContext, a: CalendarArgs) -> ToolOutcome:
+    try:
+        first, last = (
+            date.fromisoformat(a.start_date.strip()),
+            date.fromisoformat(a.end_date.strip()),
+        )
+    except ValueError as exc:
+        raise ToolError("start_date and end_date must be YYYY-MM-DD") from exc
+    start = datetime.combine(first, time(0), tzinfo=ctx.tz)
+    end = datetime.combine(last + timedelta(days=1), time(0), tzinfo=ctx.tz)
+    try:
+        query = CalendarQuery(start=start, end=end)
+    except ValidationError as exc:
+        raise ToolError(_first_error(exc)) from exc
+    result = await calendar_service.calendar_range(ctx.session, query)
+    events = [
+        {
+            "event_id": str(o.event_id),
+            "title": o.title,
+            "starts": local(o.starts_at, ctx.tz),
+            "ends": local(o.ends_at, ctx.tz),
+            "all_day": o.all_day,
+            "location": o.location,
+            "status": o.status.value,
+        }
+        for o in result.occurrences[:50]
+    ]
+    tasks = [
+        {
+            "id": str(t.id),
+            "title": t.title,
+            "due": local(t.due_at, ctx.tz),
+            "status": t.status.value,
+        }
+        for t in result.tasks[:50]
+    ]
+    return ToolOutcome(
+        data={"events": events, "tasks_due": tasks, "truncated": result.truncated},
+        summary=f"Read the calendar {first} to {last}",
+    )
+
+
+class SearchArgs(ToolArgs):
+    query: str = Field(description="Name or words to look for")
+    limit: int = Field(default=10, ge=1, le=MAX_RESULTS)
+
+
+async def search_people(ctx: ToolContext, a: SearchArgs) -> ToolOutcome:
+    items, total = await svc.people.list(ctx.session, s.PersonFilters(q=a.query, limit=a.limit))
+    return ToolOutcome(
+        data={
+            "total": total,
+            "people": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "email": p.email,
+                    "organization": p.organization,
+                    "job_title": p.job_title,
+                    "notes": (p.notes or "")[:300] or None,
+                }
+                for p in items
+            ],
+        },
+        summary=f"Looked up people matching '{a.query}'",
+    )
+
+
+async def search_projects(ctx: ToolContext, a: SearchArgs) -> ToolOutcome:
+    items, total = await svc.projects.list(ctx.session, s.ProjectFilters(q=a.query, limit=a.limit))
+    return ToolOutcome(
+        data={
+            "total": total,
+            "projects": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "status": p.status.value,
+                    "target_date": p.target_date.isoformat() if p.target_date else None,
+                }
+                for p in items
+            ],
+        },
+        summary=f"Looked up projects matching '{a.query}'",
+    )
+
+
+class SearchCommitmentsArgs(ToolArgs):
+    query: str | None = Field(default=None, description="Words to look for")
+    status: CommitmentStatus | None = Field(default=CommitmentStatus.open)
+    direction: CommitmentDirection | None = Field(
+        default=None,
+        description="outgoing = the user promised something; incoming = someone promised the user",
+    )
+    limit: int = Field(default=10, ge=1, le=MAX_RESULTS)
+
+
+async def search_commitments(ctx: ToolContext, a: SearchCommitmentsArgs) -> ToolOutcome:
+    items, total = await svc.commitments.list(
+        ctx.session,
+        s.CommitmentFilters(
+            q=a.query or None, status=a.status, direction=a.direction, limit=a.limit
+        ),
+    )
+    return ToolOutcome(
+        data={
+            "total": total,
+            "commitments": [
+                {
+                    "id": str(c.id),
+                    "title": c.title,
+                    "direction": c.direction.value,
+                    "status": c.status.value,
+                    "due": local(c.due_at, ctx.tz),
+                    "person_id": str(c.person_id) if c.person_id else None,
+                }
+                for c in items
+            ],
+        },
+        summary="Looked up commitments",
+    )
+
+
+# --- write tools --------------------------------------------------------------
+
+
+class CreateTaskArgs(ToolArgs):
+    title: str = Field(description="Short, actionable title")
+    description: str | None = None
+    priority: Priority = Priority.normal
+    due: str | None = Field(
+        default=None,
+        description="YYYY-MM-DD (end of that day) or YYYY-MM-DDTHH:MM in the user's time zone",
+    )
+    project_id: str | None = Field(default=None, description="Id from search_projects")
+
+    @field_validator("priority", mode="before")
+    @classmethod
+    def _lower(cls, v: Any) -> Any:
+        return v.strip().lower() if isinstance(v, str) else v
+
+
+async def create_task(ctx: ToolContext, a: CreateTaskArgs) -> ToolOutcome:
+    try:
+        data = s.TaskCreate(
+            title=a.title,
+            description=a.description or None,
+            priority=a.priority,
+            due_at=parse_when(a.due, ctx.tz) if a.due else None,
+            project_id=_uuid(a.project_id, "project_id"),
+        )
+    except ValidationError as exc:
+        raise ToolError(_first_error(exc)) from exc
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    task = await svc.tasks.create(ctx.session, data, ACTOR)
+    due = f", due {local(task.due_at, ctx.tz)}" if task.due_at else ""
+    return ToolOutcome(
+        data={"created": task_view(task, ctx.tz)},
+        summary=f"Created task '{task.title}'{due}",
+        entity_type=EntityType.task,
+        entity_id=task.id,
+    )
+
+
+class UpdateTaskArgs(ToolArgs):
+    task_id: str = Field(description="Id of the task, from search_tasks")
+    title: str | None = None
+    description: str | None = None
+    status: TaskStatus | None = Field(
+        default=None, description="Use done to complete a task, todo to reopen it"
+    )
+    priority: Priority | None = None
+    due: str | None = Field(
+        default=None,
+        description="New due date: YYYY-MM-DD or YYYY-MM-DDTHH:MM, or 'none' to remove it",
+    )
+    project_id: str | None = Field(default=None, description="Id from search_projects, or 'none'")
+
+    @field_validator("status", "priority", mode="before")
+    @classmethod
+    def _lower(cls, v: Any) -> Any:
+        return v.strip().lower().replace(" ", "_") if isinstance(v, str) else v
+
+
+async def update_task(ctx: ToolContext, a: UpdateTaskArgs) -> ToolOutcome:
+    task_id = await resolve_task_id(ctx.session, a.task_id)
+    changes: dict[str, Any] = {}
+    try:
+        if a.title is not None:
+            changes["title"] = a.title
+        if a.description is not None:
+            changes["description"] = a.description or None
+        if a.status is not None:
+            changes["status"] = a.status
+        if a.priority is not None:
+            changes["priority"] = a.priority
+        if a.due is not None:
+            changes["due_at"] = None if _is_none(a.due) else parse_when(a.due, ctx.tz)
+        if a.project_id is not None:
+            changes["project_id"] = (
+                None if _is_none(a.project_id) else _uuid(a.project_id, "project_id")
+            )
+        if not changes:
+            raise ToolError("Nothing to change: give at least one field to update")
+        data = s.TaskUpdate(**changes)
+    except ValidationError as exc:
+        raise ToolError(_first_error(exc)) from exc
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    task = await svc.tasks.update(ctx.session, task_id, data, ACTOR)
+    fields = ", ".join("due date" if k == "due_at" else k.replace("_id", "") for k in changes)
+    return ToolOutcome(
+        data={"updated": task_view(task, ctx.tz)},
+        summary=f"Updated task '{task.title}' ({fields})",
+        entity_type=EntityType.task,
+        entity_id=task.id,
+    )
+
+
+def _is_none(value: str) -> bool:
+    return value.strip().lower() in ("", "none", "null", "clear", "remove")
+
+
+def _uuid(value: str | None, field_name: str) -> uuid.UUID | None:
+    if value is None or _is_none(value):
+        return None
+    try:
+        return uuid.UUID(value.strip())
+    except ValueError as exc:
+        raise ValueError(f"{field_name}: '{value}' is not a valid id") from exc
+
+
+def _first_error(exc: ValidationError) -> str:
+    err = exc.errors()[0]
+    loc = ".".join(str(p) for p in err.get("loc", ()))
+    msg = str(err.get("msg", "invalid value")).removeprefix("Value error, ")
+    return f"{loc}: {msg}" if loc else msg
+
+
+# --- registry -----------------------------------------------------------------
+
+ALL_TOOLS: list[Tool] = [
+    Tool(
+        "search_tasks",
+        "Find tasks by words, status and due date. Returns ids needed by update_task.",
+        SearchTasksArgs,
+        Permission.read,
+        search_tasks,
+    ),
+    Tool(
+        "get_calendar",
+        "List events and tasks due between two dates (inclusive), in the user's time zone.",
+        CalendarArgs,
+        Permission.read,
+        get_calendar,
+    ),
+    Tool(
+        "search_people",
+        "Find people by name, email or organisation.",
+        SearchArgs,
+        Permission.read,
+        search_people,
+    ),
+    Tool("search_projects", "Find projects by name.", SearchArgs, Permission.read, search_projects),
+    Tool(
+        "search_commitments",
+        "Find promises the user made (outgoing) or is owed (incoming).",
+        SearchCommitmentsArgs,
+        Permission.read,
+        search_commitments,
+    ),
+    Tool("create_task", "Create a new task.", CreateTaskArgs, Permission.write, create_task),
+    Tool(
+        "update_task",
+        "Change a task: complete it (status done), reschedule it, rename it or change priority.",
+        UpdateTaskArgs,
+        Permission.write,
+        update_task,
+    ),
+]
+
+
+class ToolRegistry:
+    def __init__(self, tools: list[Tool]):
+        self.tools = {t.name: t for t in tools}
+
+    @classmethod
+    def default(cls, *, allow_writes: bool) -> "ToolRegistry":
+        return cls([t for t in ALL_TOOLS if allow_writes or t.permission == Permission.read])
+
+    @property
+    def specs(self) -> list[ToolSpec]:
+        return [t.spec for t in self.tools.values()]
+
+    async def execute(
+        self, ctx: ToolContext, name: str, arguments: dict[str, Any]
+    ) -> tuple[bool, ToolOutcome]:
+        """Run one tool. Never raises for model mistakes: returns (ok, outcome)."""
+        tool = self.tools.get(name)
+        if tool is None:
+            known = ", ".join(self.tools)
+            return False, ToolOutcome(
+                data={"error": f"Unknown tool '{name}'. Available tools: {known}"},
+                summary=f"Tried unknown tool '{name}'",
+            )
+        try:
+            args = tool.args.model_validate(arguments)
+        except ValidationError as exc:
+            return False, _failure(tool, _first_error(exc))
+        try:
+            async with ctx.session.begin_nested():
+                outcome = await tool.run(ctx, args)
+        except ToolError as exc:
+            return False, _failure(tool, str(exc))
+        except AppError as exc:  # service-layer validation: not found, invalid data...
+            return False, _failure(tool, exc.message)
+        except Exception:
+            logger.exception("Tool %s failed", name)
+            return False, _failure(tool, "internal error while running the tool")
+        return True, outcome
+
+
+def _failure(tool: Tool, message: str) -> ToolOutcome:
+    return ToolOutcome(data={"error": message}, summary=f"{tool.name} failed: {message}")
+
+
+def to_text(data: Any) -> str:
+    return json.dumps(data, ensure_ascii=False, default=str)

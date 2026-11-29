@@ -14,7 +14,7 @@ with each phase; decisions that are hard to reverse are listed at the end.
                 └── HTTP ──► ollama (:11434, host install or `ollama` compose profile)
 ```
 
-* **frontend** renders the task list, calendar and status dashboard. It reads
+* **frontend** renders the task list, calendar, assistant chat and status dashboard. It reads
   from the backend's REST API in Next.js server components and writes through
   Next.js server actions, so the browser never needs direct access to the
   backend. It contains no business logic and never talks to Ollama.
@@ -42,15 +42,21 @@ backend/app/
   schemas/         Pydantic request/response models (the API contract)
   services/        validated, audited operations; the only code that writes data
   llm/base.py      provider-neutral interface, capability model, typed errors
-  llm/ollama.py    Ollama implementation (version, tags, show; never pull)
+  llm/ollama.py    Ollama implementation (version, tags, show, chat; never pull)
   llm/service.py   combines provider health with configured model roles
+  llm/capabilities.py  live tool-calling / structured-output tests, mode choice
+  agent/assistant.py   the agent loop, mode fallback, conversation storage
+  agent/tools.py       the assistant's tools (validated, audited service calls)
+  agent/context.py     context snapshot sent with every request
+  agent/prompts.py     system prompts per mode
+  api/assistant.py     /api/assistant: status, capability test, chat, conversations
   api/health.py    /api/health, /api/health/db, /api/health/ollama, /api/status
   api/entities.py  CRUD routes for people, projects, tasks, events, commitments, interactions
   api/provenance.py sources, links, activity log
   api/calendar.py  /api/calendar: event occurrences and tasks due in a range
   services/recurrence.py  time zones and repeat expansion (pure functions)
 backend/alembic/   migrations: 0001_baseline (empty), 0002_core_data_model,
-                   0003_event_tz_recurrence
+                   0003_event_tz_recurrence, 0004_assistant_conversations
 ```
 
 ## Health API
@@ -226,11 +232,79 @@ command to fix it. Nothing ever downloads a model automatically.
 For each installed model the backend reads `/api/show` and reports the
 capabilities Ollama declares (`completion`, `tools`, `embedding`, `vision`,
 `thinking`) and the context length. Unknown capabilities are `null` and must be
-treated as unsupported until tested. Phase 4 will add real capability probes
-before relying on tool calling or structured output.
+treated as unsupported until tested; Phase 4's live capability tests (below)
+decide what the assistant relies on.
+
+`ModelProvider.chat()` is one non-streamed chat turn with optional tools
+(JSON Schema function definitions) and an optional `response_schema` for
+structured output. A model that refuses a feature raises
+`CapabilityNotSupportedError`.
 
 Provider errors are typed (`ProviderUnavailableError`, `ProviderTimeoutError`,
 `ModelNotFoundError`), so callers can degrade gracefully.
+
+## Assistant (Phase 4)
+
+```
+POST /api/assistant/chat
+   │
+   ├─ mode = capability tests for MODEL_CHAT (cached)      app/llm/capabilities.py
+   │        tools ─ native tool calling passed
+   │        json  ─ only schema-constrained JSON passed
+   │        chat_only ─ neither
+   ├─ context snapshot (overdue / next 7 days / events / commitments)   app/agent/context.py
+   ├─ loop ≤ ASSISTANT_MAX_STEPS:                                         app/agent/assistant.py
+   │     model ──► tool calls ──► ToolRegistry (validate, savepoint,     app/agent/tools.py
+   │                              service layer as Actor.assistant)
+   │           ◄── results (or readable errors) ───┘
+   └─ save user message, tool calls, results and answer               assistant_* tables
+```
+
+**Capability tests, not claims.** What `/api/show` declares and what a model
+does differ, so before relying on a feature the backend asks the model to
+call a `record_number` tool with 42, and to return `{city, country}` for
+Paris under a JSON schema. A model that declares no tool support skips the
+tool test. Results are cached per model in memory; `POST
+/api/assistant/capabilities/test` re-runs them, and `ASSISTANT_MODE` can
+force a mode. If a forced or cached mode is rejected mid-chat, the agent drops
+to the next mode (tools → json → chat_only) instead of failing.
+
+**Tools are the permission boundary.** The model can only ask for registered
+tools: `search_tasks`, `get_calendar`, `search_people`, `search_projects`,
+`search_commitments` (read) and `create_task`, `update_task` (write, removed
+entirely when `ASSISTANT_ALLOW_WRITES=false`). Arguments are validated by
+Pydantic; each call runs in a savepoint and goes through the same services as
+the REST API, so writes are validated, attributed to `assistant` in `origin`,
+and recorded in the activity log. Mistakes (unknown id, bad date, unknown
+tool) go back to the model as error results it can correct, never as
+exceptions. Dates without an offset are read in the user's time zone (sent by
+the UI, else `DEFAULT_TIMEZONE`), and a date alone means 23:59 that day, as in
+the UI. Task ids may be given as an unambiguous prefix.
+
+**Context.** Each request carries a short snapshot so common questions need
+no tool calls at all, which is what lets an answers-only model still be
+useful. Anything else is found with the read tools.
+
+**Conversations** are stored in `assistant_conversations` and
+`assistant_messages` (role `user`, `assistant`, `tool`; tool messages keep the
+call's arguments and outcome). Messages are stored provider-neutrally and
+rendered per mode, so a conversation survives a model or mode change. If the
+model fails after the assistant already changed something, the change is kept
+and the reply says the run was cut short; if it fails before, nothing is
+saved and the API returns 503 with a code (`model_not_configured`,
+`model_not_installed`, `model_unavailable`, `model_timeout`, `model_error`).
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/assistant/status` | Chat model, mode, last test results, available tools |
+| `POST /api/assistant/capabilities/test` | Re-run the capability tests |
+| `POST /api/assistant/chat` | `{message, conversation_id?, timezone?}` → reply, actions, mode |
+| `GET /api/assistant/conversations[/{id}]` | Chat list; one chat with every message |
+| `DELETE /api/assistant/conversations/{id}` | Delete a chat (its changes stay) |
+
+The `/assistant` page shows the model and mode with an explanation, the chat
+list, each answer with the actions behind it (linked to the task), and a
+re-test button.
 
 ## Key decisions
 
@@ -247,7 +321,10 @@ Provider errors are typed (`ProviderUnavailableError`, `ProviderTimeoutError`,
    with a real schema history. Migrations run on backend container start.
 4. **No Redis, Celery, LangGraph or MCP yet.** They belong to later phases and
    would be unused scaffolding now. APScheduler is the planned first step for
-   background work (Phase 6).
+   background work (Phase 6). The Phase 4 agent is a plain loop of about a
+   hundred lines; LangGraph is worth its weight once approvals (interrupts),
+   checkpoints and background runs arrive in Phase 6, and the tool registry
+   and stored transcripts carry over unchanged.
 5. **Health checks never raise and never block startup.** The API always comes
    up and reports what is wrong instead of crash-looping.
 6. **Server-side data fetching in the frontend.** Keeps the backend off the
@@ -276,8 +353,8 @@ Provider errors are typed (`ProviderUnavailableError`, `ProviderTimeoutError`,
 ## Not yet in place (by design)
 
 * Authentication. The stack binds to localhost only. Auth is required before
-  exposing it on a network and is planned alongside Phase 3/4 when there is
-  user data to protect.
+  exposing it on a network.
+* Approval-gated assistant actions (Phase 6) and streaming replies.
 * Reminders and notifications (Phase 6) and external calendar sync (Phase 7).
 * Editing a single occurrence of a repeating event.
 * Semantic search (pgvector) over records (Phase 5).

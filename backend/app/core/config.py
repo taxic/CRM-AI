@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_timeout_seconds: float = 120.0
     ollama_health_timeout_seconds: float = 5.0
+    # Sent as Ollama's `think` option when set. Reasoning models (e.g. qwen3)
+    # think by default, which is slow on CPU; `false` turns it off. Leave
+    # unset for models without thinking support: Ollama may reject the option.
+    ollama_think: bool | None = None
 
     # Models are assigned per workload ("role"). No defaults are baked into
     # the code: an unset role is reported as "not configured", never guessed.
@@ -44,12 +48,39 @@ class Settings(BaseSettings):
     # default is explicit and visible: personal data stays local.
     cloud_models_enabled: bool = Field(default=False)
 
+    # --- Assistant (Phase 4 agent) ---------------------------------------
+    # auto: pick the mode from live capability tests (recommended).
+    # tools / json / chat_only: force a mode, e.g. to compare behaviour.
+    assistant_mode: Literal["auto", "tools", "json", "chat_only"] = "auto"
+    # Upper bound on model calls for one user message, so a confused model
+    # cannot loop forever.
+    assistant_max_steps: int = Field(default=6, ge=1, le=20)
+    # Earlier messages of a conversation sent back to the model.
+    assistant_history_messages: int = Field(default=20, ge=0, le=200)
+    assistant_temperature: float = Field(default=0.2, ge=0, le=2)
+    # Off: the assistant can read and answer, but has no create/update tools.
+    assistant_allow_writes: bool = True
+    # Time zone used to interpret times like "Friday 5pm" when the caller does
+    # not send one (the web UI sends the browser's).
+    default_timezone: str = "UTC"
+
     @field_validator("model_chat", "model_extraction", "model_embedding", mode="before")
     @classmethod
     def _blank_to_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
             return None
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("default_timezone")
+    @classmethod
+    def _valid_timezone(cls, value: str) -> str:
+        from zoneinfo import ZoneInfo
+
+        try:
+            ZoneInfo(value)
+        except (KeyError, ValueError) as exc:
+            raise ValueError(f"Unknown time zone: {value}") from exc
+        return value
 
     @field_validator("ollama_base_url")
     @classmethod

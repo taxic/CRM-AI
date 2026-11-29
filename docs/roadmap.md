@@ -8,8 +8,8 @@ the previous one is complete and verified.
 | 1. Foundation | Repo structure, backend + frontend, Docker Compose, PostgreSQL, Ollama connectivity and model selection, config, logging, errors, tests, docs | **Done** |
 | 2. Core data model | People, tasks, projects, events, commitments, interactions, relationships; timestamps, status and provenance | **Done** |
 | 3. Calendar and tasks | Create, view, update and complete tasks and events | **Done** |
-| 4. AI foundation | One agent on Ollama: understand requests, retrieve context, create/update tasks through validated operations; capability tests before relying on tool calling | Next |
-| 5. Memory and context | Contextual retrieval (pgvector), structured memory, provenance | |
+| 4. AI foundation | One agent on Ollama: understand requests, retrieve context, create/update tasks through validated operations; capability tests before relying on tool calling | **Done** |
+| 5. Memory and context | Contextual retrieval (pgvector), structured memory, provenance | Next |
 | 6. Automation | Background execution, scheduling, triggers, retries, reminders (APScheduler first) | |
 | 7. Integrations | MCP client support and integration management; one integration first | |
 | 8. Intelligence | Prioritisation, briefings, relationship intelligence, follow-ups | |
@@ -42,3 +42,21 @@ the previous one is complete and verified.
 * The task list shows at most 200 open tasks.
 * No reminders or notifications yet (Phase 6), and no sync with external
   calendars (Phase 7).
+
+## Phase 4 known gaps
+
+* Verified against a simulated Ollama (unit tests, and an end-to-end browser
+  run with a fake Ollama server), not yet against a real model: the cloud
+  build environment cannot download models. First real-model check is on
+  the user's server; prompts may need tuning per model.
+* No approval step: task create/update run automatically (and can be turned
+  off with `ASSISTANT_ALLOW_WRITES=false`). Approval-gated actions come with
+  LangGraph interrupts in Phase 6.
+* The assistant manages tasks only; it reads but cannot change events,
+  people, projects or commitments.
+* Replies are not streamed; the page waits for the whole answer.
+* Capability test results are cached in memory and re-run after a backend
+  restart (two short model calls).
+* Context is a fixed snapshot plus keyword search; semantic retrieval and
+  long-term memory are Phase 5.
+* No authentication yet, so anyone who can reach the UI can use the assistant.

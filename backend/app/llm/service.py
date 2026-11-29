@@ -42,6 +42,7 @@ def build_provider(settings: Settings) -> ModelProvider:
             settings.ollama_base_url,
             timeout_seconds=settings.ollama_timeout_seconds,
             health_timeout_seconds=settings.ollama_health_timeout_seconds,
+            think=settings.ollama_think,
         )
     raise ValueError(f"Unsupported model provider: {settings.model_provider}")
 
