@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api import health
+from app.api import entities, health, provenance
 from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging, request_id_var
@@ -85,6 +85,9 @@ def create_app(
 
     register_error_handlers(app)
     app.include_router(health.router)
+    for router in entities.routers:
+        app.include_router(router)
+    app.include_router(provenance.router)
     return app
 
 

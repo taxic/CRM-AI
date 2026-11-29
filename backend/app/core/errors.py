@@ -8,8 +8,10 @@ Unexpected exceptions are logged with a traceback but never leak details.
 import logging
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.logging import request_id_var
@@ -35,6 +37,18 @@ class AppError(Exception):
 class NotFoundError(AppError):
     status_code = 404
     code = "not_found"
+
+
+class InvalidDataError(AppError):
+    """The request is well-formed but breaks a business rule (e.g. unknown reference)."""
+
+    status_code = 422
+    code = "invalid_data"
+
+
+class ConflictError(AppError):
+    status_code = 409
+    code = "conflict"
 
 
 class ServiceUnavailableError(AppError):
@@ -64,7 +78,23 @@ def register_error_handlers(app: FastAPI) -> None:
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
         return JSONResponse(
             status_code=422,
-            content=_body("validation_error", "Request validation failed", exc.errors()),
+            # jsonable_encoder: errors from custom validators carry the raised
+            # exception in "ctx", which plain JSON cannot serialise.
+            content=_body(
+                "validation_error",
+                "Request validation failed",
+                jsonable_encoder(exc.errors(), custom_encoder={Exception: str}),
+            ),
+        )
+
+    @app.exception_handler(IntegrityError)
+    async def _integrity_error(_: Request, exc: IntegrityError) -> JSONResponse:
+        # Safety net: the service layer validates first, but the database has
+        # the final say (unique keys, foreign keys, check constraints).
+        logger.warning("Integrity error: %s", exc.orig.__class__.__name__ if exc.orig else exc)
+        return JSONResponse(
+            status_code=409,
+            content=_body("conflict", "The change conflicts with existing data"),
         )
 
     @app.exception_handler(Exception)
