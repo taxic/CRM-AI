@@ -1,11 +1,19 @@
+import asyncio
 import json
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
+import app.models  # noqa: F401  (registers tables on Base.metadata)
 from app.core.config import Settings
+from app.db.base import Base
 from app.db.session import Database
 from app.llm.ollama import OllamaProvider
 from app.main import create_app
@@ -105,3 +113,51 @@ def make_client():
 
 
 requires_db = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL not set")
+
+
+# --- Database-backed API tests --------------------------------------------
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+def _database_name(url: str) -> str:
+    return url.rsplit("/", 1)[-1].split("?", 1)[0]
+
+
+@pytest.fixture(scope="session")
+def migrated_db() -> str:
+    """Bring the test database to the latest migration, once per test run."""
+    if not TEST_DATABASE_URL:
+        pytest.skip("TEST_DATABASE_URL not set")
+    # Tests empty every table between runs: refuse anything that is not
+    # clearly a throwaway database, so real data can never be wiped.
+    if "test" not in _database_name(TEST_DATABASE_URL):
+        pytest.exit(f"Refusing to run destructive tests on {_database_name(TEST_DATABASE_URL)!r}")
+    run_alembic("upgrade", "head")
+    return TEST_DATABASE_URL
+
+
+def run_alembic(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "alembic", *args],
+        cwd=BACKEND_DIR,
+        env={**os.environ, "DATABASE_URL": TEST_DATABASE_URL or ""},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+async def _truncate_all(url: str) -> None:
+    engine = create_async_engine(url)
+    tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
+    async with engine.begin() as conn:
+        await conn.execute(text(f"TRUNCATE {tables} CASCADE"))
+    await engine.dispose()
+
+
+@pytest.fixture
+def api(make_client, migrated_db) -> TestClient:
+    """A client on an empty, fully migrated database."""
+    asyncio.run(_truncate_all(migrated_db))
+    return make_client()

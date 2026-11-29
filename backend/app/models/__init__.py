@@ -1,0 +1,38 @@
+"""ORM models. Importing this package registers every table on `Base.metadata`."""
+
+from app.models.entities import (
+    Commitment,
+    Event,
+    EventAttendee,
+    Interaction,
+    InteractionParticipant,
+    Person,
+    Project,
+    Task,
+)
+from app.models.enums import EntityType
+from app.models.provenance import Activity, EntityLink, Source
+
+ENTITY_MODELS: dict[EntityType, type] = {
+    EntityType.person: Person,
+    EntityType.project: Project,
+    EntityType.task: Task,
+    EntityType.event: Event,
+    EntityType.commitment: Commitment,
+    EntityType.interaction: Interaction,
+}
+
+__all__ = [
+    "ENTITY_MODELS",
+    "Activity",
+    "Commitment",
+    "EntityLink",
+    "Event",
+    "EventAttendee",
+    "Interaction",
+    "InteractionParticipant",
+    "Person",
+    "Project",
+    "Source",
+    "Task",
+]
