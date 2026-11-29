@@ -13,6 +13,9 @@
   --bad-fg: #a3261b;
   --muted-bg: #eceff3;
   --muted-fg: #4a5563;
+  --accent-bg: #e6ecfb;
+  --task-bg: #f1ecfb;
+  --task-fg: #5b3fa8;
   color-scheme: light dark;
 }
 
@@ -32,6 +35,9 @@
     --bad-fg: #ff9c90;
     --muted-bg: #262c35;
     --muted-fg: #b3bdca;
+    --accent-bg: #1f2a4a;
+    --task-bg: #2a2340;
+    --task-fg: #c7b5ff;
   }
 }
 
@@ -62,8 +68,20 @@ code {
 .brand {
   font-weight: 600;
 }
+.nav {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+}
 .nav-item {
   color: var(--muted);
+  text-decoration: none;
+}
+.nav-item:hover {
+  color: var(--text);
+}
+.topbar-tz {
+  margin-left: auto;
 }
 .nav-item.active {
   color: var(--accent);
@@ -221,4 +239,354 @@ th {
 .error {
   color: var(--bad-fg);
   word-break: break-word;
+}
+
+a {
+  color: var(--accent);
+}
+.button {
+  display: inline-block;
+  text-decoration: none;
+  line-height: 1.5;
+}
+.button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.button.danger {
+  color: var(--bad-fg);
+}
+.button.danger.solid {
+  background: var(--bad-fg);
+  border-color: var(--bad-fg);
+  color: var(--surface);
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  min-width: 0;
+}
+textarea {
+  resize: vertical;
+}
+
+/* --- tabs ----------------------------------------------------------- */
+.tabs {
+  display: inline-flex;
+  gap: 4px;
+  background: var(--muted-bg);
+  border-radius: 8px;
+  padding: 3px;
+  margin-bottom: 16px;
+}
+.tab {
+  padding: 4px 14px;
+  border-radius: 6px;
+  color: var(--muted-fg);
+  text-decoration: none;
+}
+.tab.active {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* --- forms ---------------------------------------------------------- */
+.form {
+  display: grid;
+  gap: 14px;
+  max-width: 760px;
+}
+.form label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.form label > input,
+.form label > select,
+.form label > textarea {
+  color: var(--text);
+  font-size: 1rem;
+}
+.form label.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+.form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.form-row > label {
+  flex: 1 1 140px;
+}
+.form-actions {
+  display: flex;
+  gap: 8px;
+}
+.quick-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.quick-add input[name="title"] {
+  flex: 1 1 240px;
+}
+.form-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+.search input {
+  width: 220px;
+  max-width: 100%;
+}
+.danger-zone {
+  margin-bottom: 16px;
+}
+.danger-zone summary {
+  list-style: none;
+}
+.danger-zone summary::-webkit-details-marker {
+  display: none;
+}
+.confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+/* --- tasks ---------------------------------------------------------- */
+.task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.task-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.task-row:first-child {
+  border-top: none;
+}
+.task-row form {
+  margin: 0;
+}
+.check {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+  background: transparent;
+  color: var(--surface);
+  cursor: pointer;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+  margin-top: 1px;
+}
+.check:hover {
+  border-color: var(--good-fg);
+}
+.check.checked {
+  background: var(--good-fg);
+  border-color: var(--good-fg);
+}
+.task-main {
+  flex: 1;
+  min-width: 0;
+}
+.task-title {
+  color: var(--text);
+  text-decoration: none;
+  word-break: break-word;
+}
+.task-title:hover {
+  text-decoration: underline;
+}
+.task-row.done .task-title {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.pill {
+  background: var(--muted-bg);
+  color: var(--muted-fg);
+  border-radius: 999px;
+  padding: 0 8px;
+}
+.pill-high {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+.pill-urgent {
+  background: var(--bad-bg);
+  color: var(--bad-fg);
+}
+
+/* --- calendar ------------------------------------------------------- */
+.cal-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.cal-toolbar .tabs {
+  margin-bottom: 0;
+}
+.cal-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cal-title {
+  margin: 0 0 0 8px;
+  font-size: 1.1rem;
+}
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  background: var(--border);
+  gap: 1px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.cal-weekday {
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.8rem;
+  padding: 6px 8px;
+}
+.cal-day {
+  background: var(--surface);
+  padding: 4px 6px 8px;
+  min-height: 110px;
+  min-width: 0;
+}
+.cal-week .cal-day {
+  min-height: 320px;
+}
+.cal-day.outside {
+  background: var(--bg);
+}
+.cal-day.outside .cal-date {
+  color: var(--muted);
+}
+.cal-date {
+  display: inline-block;
+  min-width: 26px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.85rem;
+}
+.cal-date:hover {
+  background: var(--muted-bg);
+}
+.cal-day.today .cal-date {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.cal-items {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+.chip {
+  display: flex;
+  gap: 4px;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  padding: 2px 6px;
+  border-radius: 5px;
+  text-decoration: none;
+  overflow: hidden;
+}
+.chip-time {
+  flex: none;
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+.chip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cal-week .chip-title {
+  white-space: normal;
+  word-break: break-word;
+}
+.chip-event {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+.chip-allday {
+  background: var(--accent);
+  color: #fff;
+}
+.chip-tentative {
+  border: 1px dashed var(--accent);
+  background: transparent;
+}
+.chip-cancelled {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+.chip-task {
+  background: var(--task-bg);
+  color: var(--task-fg);
+}
+.chip-done {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+
+@media (max-width: 700px) {
+  .topbar {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 10px 16px;
+  }
+  .cal-week {
+    grid-template-columns: 1fr;
+  }
+  .cal-week .cal-weekday {
+    display: none;
+  }
+  .cal-week .cal-day {
+    min-height: 0;
+  }
+  .cal-month .chip-time {
+    display: none;
+  }
+  .cal-month .cal-day {
+    min-height: 72px;
+    padding: 2px;
+  }
 }
