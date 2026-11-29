@@ -4,6 +4,9 @@ Tasks and events are deliberately separate:
 * a task is work to be done; it may have a due time but does not occupy time;
 * an event is a block of time on the calendar, with a start and an end.
 A task can be linked to the event where it will be worked on (see EntityLink).
+
+Events keep their instants in UTC plus the IANA time zone they were scheduled
+in, and may repeat (see app.services.recurrence).
 """
 
 import uuid
@@ -110,6 +113,11 @@ class Event(IdMixin, TimestampMixin, ProvenanceMixin, Base):
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     all_day: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # IANA zone the event was scheduled in. Repeats are expanded on its wall
+    # clock, and all-day events cover whole days in it.
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC", server_default="UTC")
+    # RFC 5545 RRULE without DTSTART (e.g. "FREQ=WEEKLY;BYDAY=MO"); null = one-off.
+    recurrence_rule: Mapped[str | None] = mapped_column(String(500))
     status: Mapped[EventStatus] = mapped_column(
         enum_column(EventStatus, "status"),
         default=EventStatus.confirmed,

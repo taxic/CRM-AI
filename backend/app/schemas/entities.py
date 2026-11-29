@@ -8,7 +8,14 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated
 
-from pydantic import AwareDatetime, EmailStr, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    EmailStr,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from app.models.enums import (
     AttendeeResponse,
@@ -34,7 +41,22 @@ from app.schemas.common import (
     UpdateModel,
     text_field,
 )
+from app.services.recurrence import normalize_rule, validate_timezone
 
+TimeZoneName = Annotated[
+    str,
+    AfterValidator(validate_timezone),
+    Field(description="IANA time zone, e.g. 'Europe/London'", examples=["Europe/London"]),
+]
+RecurrenceRule = Annotated[
+    str,
+    AfterValidator(normalize_rule),
+    Field(
+        description="RFC 5545 RRULE without DTSTART, e.g. 'FREQ=WEEKLY;BYDAY=MO'. "
+        "UNTIL is a local date/time in the event's time zone.",
+        examples=["FREQ=WEEKLY;BYDAY=MO,WE"],
+    ),
+]
 Phone = Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)]
 ShortText = text_field(200)
 
@@ -175,7 +197,12 @@ class EventCreate(ProvenanceInput):
     location: text_field(500) | None = None
     starts_at: AwareDatetime
     ends_at: AwareDatetime | None = None
-    all_day: bool = False
+    all_day: bool = Field(
+        default=False,
+        description="Whole days in the event's time zone; ends_at is exclusive (next midnight)",
+    )
+    timezone: TimeZoneName = "UTC"
+    recurrence_rule: RecurrenceRule | None = None
     status: EventStatus = EventStatus.confirmed
     project_id: uuid.UUID | None = None
     attendees: list[AttendeeInput] = Field(default_factory=list, max_length=500)
@@ -188,13 +215,17 @@ class EventCreate(ProvenanceInput):
 
 
 class EventUpdate(UpdateModel):
-    required_fields = frozenset({"title", "starts_at", "all_day", "status", "attendees"})
+    required_fields = frozenset(
+        {"title", "starts_at", "all_day", "timezone", "status", "attendees"}
+    )
     title: Title | None = None
     description: LongText | None = None
     location: text_field(500) | None = None
     starts_at: AwareDatetime | None = None
     ends_at: AwareDatetime | None = None
     all_day: bool | None = None
+    timezone: TimeZoneName | None = None
+    recurrence_rule: RecurrenceRule | None = None
     status: EventStatus | None = None
     project_id: uuid.UUID | None = None
     attendees: list[AttendeeInput] | None = Field(
@@ -209,6 +240,8 @@ class EventRead(RecordRead):
     starts_at: datetime
     ends_at: datetime | None
     all_day: bool
+    timezone: str
+    recurrence_rule: str | None
     status: EventStatus
     project_id: uuid.UUID | None
     attendees: list[AttendeeRead]
@@ -219,7 +252,9 @@ class EventFilters(ListFilters):
     project_id: uuid.UUID | None = None
     person_id: uuid.UUID | None = Field(default=None, description="Events this person attends")
     window_start: AwareDatetime | None = Field(
-        default=None, description="Only events that end at or after this time"
+        default=None,
+        description="Only events that end at or after this time. Repeating series are "
+        "listed if they start before window_end; use /api/calendar for occurrences.",
     )
     window_end: AwareDatetime | None = Field(
         default=None, description="Only events that start before this time"
