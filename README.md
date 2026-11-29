@@ -7,9 +7,12 @@ nothing important gets lost.
 It runs entirely on infrastructure you control. Local models via
 [Ollama](https://ollama.com) are the default; no cloud AI is used.
 
-> **Status: Phase 1 (foundation).** The stack runs end to end and reports the
-> health of the API, database and local model runtime. Tasks, calendar, people
-> and the AI agent arrive in later phases; see [docs/roadmap.md](docs/roadmap.md).
+> **Status: Phase 2 (core data model).** The stack runs end to end, reports
+> the health of the API, database and local model runtime, and stores people,
+> projects, tasks, events, commitments and interactions with their
+> relationships, provenance and a full audit trail, through a REST API. The
+> task/calendar UI and the AI agent arrive in later phases; see
+> [docs/roadmap.md](docs/roadmap.md).
 
 ## What's in the box
 
@@ -86,6 +89,24 @@ Check from the command line:
 make models          # same as: curl http://127.0.0.1:8000/api/health/ollama
 ```
 
+## Using the data API
+
+Interactive docs for every endpoint are at http://localhost:8000/docs. A quick
+example:
+
+```bash
+API=http://127.0.0.1:8000/api
+# Record where the information came from, then the commitment found in it.
+curl -s -X POST $API/sources -H 'content-type: application/json' \
+  -d '{"kind": "email", "external_id": "<msg-1@example.com>", "excerpt": "I will send the deck by Friday"}'
+curl -s -X POST $API/commitments -H 'content-type: application/json' \
+  -d '{"title": "Send the deck", "direction": "outgoing", "due_at": "2026-12-04T17:00:00Z", "source_id": "<source id>"}'
+curl -s "$API/activity?limit=5"      # what changed, and who changed it
+```
+
+What each entity holds, how relationships and provenance work, and every
+filter: [docs/architecture.md](docs/architecture.md#core-data-model-phase-2).
+
 ## Configuration
 
 All settings are environment variables; see [.env.example](.env.example) for
@@ -114,11 +135,16 @@ ruff check . && ruff format --check .
 uvicorn app.main:app --reload  # needs DATABASE_URL pointing at a Postgres
 ```
 
-Run the backend tests against the compose database:
+Run the backend tests in the backend container. They use a separate
+`opsys_test` database (created automatically) and never touch your data:
 
 ```bash
 make test-backend
 ```
+
+Outside Docker, point `TEST_DATABASE_URL` at a throwaway database whose name
+contains `test`. The tests empty its tables, and refuse to run against any
+other database name.
 
 Frontend (Node 22+):
 
@@ -131,6 +157,15 @@ npm run typecheck && npm run lint && npm test
 
 Database migrations (Alembic) run automatically when the backend container
 starts. To create one: `cd backend && alembic revision -m "describe change"`.
+
+## Backups
+
+```bash
+make backup                                        # writes backups/opsys-<timestamp>.dump
+make restore FILE=backups/opsys-<timestamp>.dump   # replaces all current data
+```
+
+`backups/` is git-ignored. Copy dumps off the machine for real protection.
 
 ## Security notes
 

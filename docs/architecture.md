@@ -1,4 +1,4 @@
-# Architecture (Phase 1)
+# Architecture
 
 This document records how the system is put together today and why. It grows
 with each phase; decisions that are hard to reverse are listed at the end.
@@ -36,15 +36,20 @@ backend/app/
   core/logging.py  text or JSON logs, every line tagged with the request id
   core/errors.py   one error envelope: {"error": {code, message, request_id}}
   db/session.py    async SQLAlchemy engine + a non-raising health check
-  db/base.py       declarative base (models arrive in Phase 2)
+  db/base.py       declarative base with a constraint naming convention
+  models/          ORM models: core entities, sources, links, activity log
+  schemas/         Pydantic request/response models (the API contract)
+  services/        validated, audited operations; the only code that writes data
   llm/base.py      provider-neutral interface, capability model, typed errors
   llm/ollama.py    Ollama implementation (version, tags, show; never pull)
   llm/service.py   combines provider health with configured model roles
   api/health.py    /api/health, /api/health/db, /api/health/ollama, /api/status
-backend/alembic/   migrations; 0001_baseline is empty and marks the starting point
+  api/entities.py  CRUD routes for people, projects, tasks, events, commitments, interactions
+  api/provenance.py sources, links, activity log
+backend/alembic/   migrations: 0001_baseline (empty), 0002_core_data_model
 ```
 
-## API (Phase 1)
+## Health API
 
 | Endpoint | Purpose | Status codes |
 | --- | --- | --- |
@@ -56,6 +61,105 @@ backend/alembic/   migrations; 0001_baseline is empty and marks the starting poi
 `/api/status` reports `ok`, `degraded` (DB fine, but Ollama is down or a
 configured model is missing, or no model is configured yet) or `unavailable`
 (database down).
+
+## Core data model (Phase 2)
+
+PostgreSQL is the source of truth. Every table uses UUID primary keys and
+timezone-aware timestamps (`created_at`, `updated_at`). Enumerated fields are
+strings with named CHECK constraints rather than native Postgres enums, so
+adding a value is a small migration.
+
+```
+                  ┌──────────── sources ◄──────── source_id (every record)
+                  │
+ projects ◄── project_id ── tasks
+    ▲                       events ──── event_attendees ───► people
+    └──────── project_id ── commitments ── person_id ──────► people
+                            interactions ── interaction_participants ──► people
+
+ entity_links:  (from_type, from_id) ──relation──► (to_type, to_id)   any two core entities
+ activity_log:  actor, action, entity, summary, changes               every write
+```
+
+| Entity | What it is | Status values | Notable fields |
+| --- | --- | --- | --- |
+| `people` | Anyone the user deals with | active, archived | email (case-insensitive index), organization, job_title, notes |
+| `projects` | A body of work, professional or personal | active, on_hold, completed, cancelled, archived | start_date, target_date, completed_at |
+| `tasks` | Work to be done | todo, in_progress, waiting, done, cancelled | priority (low/normal/high/urgent), due_at, completed_at, project |
+| `events` | A block of time on the calendar | tentative, confirmed, cancelled | starts_at, ends_at (≥ starts_at), all_day, location, attendees with responses |
+| `commitments` | A promise: `outgoing` (user owes) or `incoming` (owed to user) | open, fulfilled, cancelled | person (the other party), due_at, fulfilled_at, project |
+| `interactions` | Something that happened: email, meeting, call, message, note | (none) | occurred_at, direction, summary, participants with roles |
+
+**Tasks and events are separate.** A task is something to do and does not
+occupy time; an event occupies time. When a task is worked on in a meeting,
+the two are linked (`task scheduled_as event`), not merged.
+
+**Relationships.** Relationships every record of a type has are foreign keys
+(task → project, commitment → person, event attendees, interaction
+participants). Everything else is an `entity_links` row: a directed, typed
+link between any two core entities, read as "from relation to", for example
+`task derived_from interaction`, `person reports_to person`,
+`commitment about event`. Relations are snake_case strings; the common
+vocabulary is served at `GET /api/links/relations`. Because link endpoints
+are polymorphic they are not foreign keys: the service layer checks both ends
+exist and deletes an entity's links when the entity is deleted.
+
+**Provenance.** Every record carries `origin` (who created it: `user`,
+`assistant`, `integration`, `system`) and an optional `source_id`. A
+`sources` row describes where information came from (kind, external id, URI,
+the exact excerpt, when it was captured, free-form metadata). Sources are
+append-only and idempotent on `(kind, external_id)`, so re-importing the same
+email reuses its source. `GET /api/sources/{id}` lists every record derived
+from a source.
+
+**Status timestamps.** The service sets `completed_at` / `fulfilled_at` when
+a task, project or commitment enters its done state and clears it when the
+record is reopened. Clients never set them directly.
+
+**Audit trail.** Every create, update and delete, including link changes and
+attendee/participant changes, writes an `activity_log` row in the same
+transaction: who did it, what changed (`{"field": [old, new]}` for updates, a
+snapshot for creates and deletes). Updates that change nothing are not
+logged. The log is append-only and readable at `GET /api/activity`.
+
+**Service layer.** `app/services` is the only code that writes these tables.
+Each operation validates references (unknown `project_id`, `person_id` or
+`source_id` is a 422 with code `invalid_data`), applies business rules, and
+records activity. Services flush but do not commit, so a caller can combine
+several operations in one transaction. The API acts as `Actor.user`; the
+Phase 4 agent will call the same functions as `Actor.assistant`.
+
+## Data API
+
+Each core entity has the same routes (`people`, `projects`, `tasks`, `events`,
+`commitments`, `interactions`):
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/<plural>` | List with filters, `q` search, `limit` (1–200, default 50) and `offset`. Returns `{items, total, limit, offset}` |
+| `POST /api/<plural>` | Create (201) |
+| `GET /api/<plural>/{id}` | Read (404 if missing) |
+| `PATCH /api/<plural>/{id}` | Change only the fields sent; `null` clears an optional field; attendee/participant lists are replaced as a whole |
+| `DELETE /api/<plural>/{id}` | Delete (204); removes its links, detaches dependants (e.g. tasks keep existing without a project) |
+
+Filters: tasks by `status` (repeatable), `priority`, `project_id`,
+`due_before`, `due_after`; events by `status`, `project_id`, `person_id`
+(attendee), `window_start`/`window_end` (overlap); commitments by `status`,
+`direction`, `person_id`, `project_id`, `due_before`; interactions by `kind`,
+`person_id`, `occurred_after`, `occurred_before`; people and projects by
+`status`.
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/sources` | Record a source: 201 when new, 200 with the existing one for a repeated `kind` + `external_id` |
+| `GET /api/sources`, `GET /api/sources/{id}` | List; one source with the records derived from it |
+| `POST /api/links`, `GET /api/links?entity_type=&entity_id=`, `GET/DELETE /api/links/{id}` | Link entities; list links touching an entity at either end. A duplicate link is 409 |
+| `GET /api/links/relations` | Suggested relation vocabulary |
+| `GET /api/activity?entity_type=&entity_id=&actor=` | Audit log, newest first |
+
+All timestamps in requests must include a timezone offset (`Z` or `+02:00`);
+naive timestamps are rejected. Unknown fields in a request body are rejected.
+Full schemas are in the OpenAPI docs at `/docs`.
 
 ## Model layer
 
@@ -102,10 +206,33 @@ Provider errors are typed (`ProviderUnavailableError`, `ProviderTimeoutError`,
 6. **Server-side data fetching in the frontend.** Keeps the backend off the
    public network path and avoids CORS for the dashboard. CORS is still
    configured (`CORS_ORIGINS`) for future browser-side calls.
+7. **Foreign keys for structure, one links table for everything else.** A
+   join table per pair of entity types would be stricter but multiplies
+   tables and code for every new relationship; a single typed link table lets
+   the assistant record "this came from that" between any two records. The
+   cost is that link endpoints are checked in the service layer, not by the
+   database.
+8. **Provenance as a first-class table.** A source is recorded once and
+   referenced by everything extracted from it, with the exact excerpt, so any
+   fact can be traced back and re-imports do not duplicate.
+9. **Audit log written by the service layer, in the same transaction.** Not
+   database triggers: the service knows who the actor is and can describe the
+   change; keeping it in one transaction means a change and its log entry
+   either both happen or neither does.
+10. **String enums with CHECK constraints** instead of native Postgres enums,
+    because adding a value to a native enum cannot be done inside a
+    transaction on older servers and cannot be removed at all.
+11. **Hard deletes, with history kept in the activity log.** Archiving is a
+    status (`archived`) where it is meaningful. A deleted record's final
+    values remain in its `deleted` activity entry.
 
 ## Not yet in place (by design)
 
 * Authentication. The stack binds to localhost only. Auth is required before
   exposing it on a network and is planned alongside Phase 3/4 when there is
   user data to protect.
-* Database backups. To be added with Phase 2 when there is data worth backing up.
+* Recurring events, reminders and calendar sync (Phase 3 and later).
+* Semantic search (pgvector) over records (Phase 5).
+
+Database backups: `make backup` writes a `pg_dump` to `backups/`; `make
+restore FILE=...` restores one (see the README).
