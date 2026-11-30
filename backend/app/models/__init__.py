@@ -12,6 +12,7 @@ from app.models.entities import (
     Task,
 )
 from app.models.enums import EntityType
+from app.models.memory import Embedding, Memory
 from app.models.provenance import Activity, EntityLink, Source
 
 ENTITY_MODELS: dict[EntityType, type] = {
@@ -21,6 +22,7 @@ ENTITY_MODELS: dict[EntityType, type] = {
     EntityType.event: Event,
     EntityType.commitment: Commitment,
     EntityType.interaction: Interaction,
+    EntityType.memory: Memory,
 }
 
 __all__ = [
@@ -29,11 +31,13 @@ __all__ = [
     "Commitment",
     "Conversation",
     "ConversationMessage",
+    "Embedding",
     "EntityLink",
     "Event",
     "EventAttendee",
     "Interaction",
     "InteractionParticipant",
+    "Memory",
     "Person",
     "Project",
     "Source",

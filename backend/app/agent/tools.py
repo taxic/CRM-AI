@@ -14,7 +14,8 @@ Permission tiers:
     write      runs automatically and is audited; disabled entirely with
                ASSISTANT_ALLOW_WRITES=false
     (absent)   anything not registered here, such as deleting records or
-               editing people and events, is simply not possible for the model
+               memories, or editing people and events, is simply not
+               possible for the model
 
 Tools never see credentials, settings or raw SQL.
 """
@@ -30,24 +31,31 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
-from sqlalchemy import String, cast, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.llm.base import ToolSpec
-from app.models import Task
+from app.models import Memory, Task
 from app.models.enums import (
     Actor,
     CommitmentDirection,
     CommitmentStatus,
     EntityType,
+    MemoryKind,
+    MemoryStatus,
     Priority,
+    SourceKind,
     TaskStatus,
 )
 from app.schemas import entities as s
 from app.schemas.calendar import CalendarQuery
+from app.schemas.memory import MemoryCreate, MemoryUpdate
+from app.schemas.provenance import SourceCreate
 from app.services import calendar as calendar_service
 from app.services import entities as svc
+from app.services.provenance import create_source
+from app.services.search import SearchEngine
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +75,12 @@ class ToolContext:
     session: AsyncSession
     tz: ZoneInfo
     now: datetime
+    search: SearchEngine | None = None
+    # The chat message being answered: provenance for memories saved from it.
+    conversation_id: uuid.UUID | None = None
+    conversation_title: str | None = None
+    message_id: uuid.UUID | None = None
+    message_text: str | None = None
 
 
 @dataclass
@@ -170,23 +184,42 @@ def task_view(task: Task, tz: ZoneInfo) -> dict[str, Any]:
     }
 
 
-async def resolve_task_id(session: AsyncSession, ref: str) -> uuid.UUID:
-    """A full task id, or an unambiguous prefix of at least 6 characters."""
-    ref = ref.strip().lower()
+async def resolve_id(
+    session: AsyncSession, model: type, ref: str, *, noun: str, hint: str
+) -> uuid.UUID:
+    """A full id, or an unambiguous prefix of at least 6 characters."""
+    ref = ref.strip().lower().strip("[]")
     try:
         return uuid.UUID(ref)
     except ValueError:
         pass
     if len(ref) < 6 or not all(c in "0123456789abcdef-" for c in ref):
-        raise ToolError(f"'{ref}' is not a task id; use the id from search_tasks")
+        raise ToolError(f"'{ref}' is not a {noun} id; use the id from {hint}")
     matches = list(
-        await session.scalars(select(Task.id).where(cast(Task.id, String).like(f"{ref}%")).limit(2))
+        await session.scalars(
+            select(model.id).where(cast(model.id, String).like(f"{ref}%")).limit(2)
+        )
     )
     if not matches:
-        raise ToolError(f"No task with id starting '{ref}'")
+        raise ToolError(f"No {noun} with id starting '{ref}'")
     if len(matches) > 1:
-        raise ToolError(f"Several tasks start with '{ref}'; give the full id")
+        raise ToolError(f"Several {noun}s start with '{ref}'; give the full id")
     return matches[0]
+
+
+async def resolve_task_id(session: AsyncSession, ref: str) -> uuid.UUID:
+    return await resolve_id(session, Task, ref, noun="task", hint="search_tasks")
+
+
+def memory_view(memory: Memory) -> dict[str, Any]:
+    return {
+        "id": str(memory.id),
+        "content": memory.content,
+        "kind": memory.kind.value,
+        "status": memory.status.value,
+        "person_id": str(memory.person_id) if memory.person_id else None,
+        "project_id": str(memory.project_id) if memory.project_id else None,
+    }
 
 
 # --- read tools ---------------------------------------------------------------
@@ -354,6 +387,41 @@ async def search_commitments(ctx: ToolContext, a: SearchCommitmentsArgs) -> Tool
     )
 
 
+class SearchMemoryArgs(ToolArgs):
+    query: str = Field(description="What to look for, in plain words")
+    types: list[EntityType] | None = Field(
+        default=None,
+        description="Only these kinds of record (memory, person, project, task, event, "
+        "commitment, interaction); default all",
+    )
+    limit: int = Field(default=8, ge=1, le=MAX_RESULTS)
+
+    @field_validator("types", mode="before")
+    @classmethod
+    def _types(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            v = [v]
+        if isinstance(v, list):
+            names = {str(t).strip().lower().rstrip("s") for t in v}
+            names = {"person" if n in ("people", "peopl") else n for n in names}
+            return [n for n in names if n in EntityType.__members__] or None
+        return v
+
+
+async def search_memory(ctx: ToolContext, a: SearchMemoryArgs) -> ToolOutcome:
+    if ctx.search is None:
+        raise ToolError("search is not available right now")
+    result = await ctx.search.search(ctx.session, a.query, types=a.types, limit=a.limit)
+    hits = [
+        {"type": h.entity_type.value, "id": str(h.id), "title": h.title, "text": h.snippet}
+        for h in result.hits
+    ]
+    return ToolOutcome(
+        data={"results": hits, **({"note": result.notice} if result.notice else {})},
+        summary=f"Searched memory for '{a.query}'",
+    )
+
+
 # --- write tools --------------------------------------------------------------
 
 
@@ -451,6 +519,125 @@ async def update_task(ctx: ToolContext, a: UpdateTaskArgs) -> ToolOutcome:
     )
 
 
+class RememberArgs(ToolArgs):
+    content: str = Field(
+        description="One short, self-contained sentence, e.g. 'Ana prefers calls to emails'"
+    )
+    kind: MemoryKind = Field(
+        default=MemoryKind.fact,
+        description="fact (about the world), preference (how the user likes things) "
+        "or instruction (how you should behave)",
+    )
+    person_id: str | None = Field(default=None, description="Id of the person it is about")
+    project_id: str | None = Field(default=None, description="Id of the project it is about")
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _lower(cls, v: Any) -> Any:
+        return v.strip().lower() if isinstance(v, str) else v
+
+
+async def _chat_source(ctx: ToolContext) -> uuid.UUID | None:
+    """The chat message a memory came from, recorded once as a source."""
+    if ctx.message_id is None:
+        return None
+    source, _ = await create_source(
+        ctx.session,
+        SourceCreate(
+            kind=SourceKind.message,
+            external_id=f"assistant-chat:{ctx.message_id}",
+            title=f"Assistant chat: {ctx.conversation_title or 'untitled'}"[:500],
+            excerpt=ctx.message_text,
+            uri=f"/assistant?c={ctx.conversation_id}" if ctx.conversation_id else None,
+            captured_at=ctx.now,
+            metadata={
+                "conversation_id": str(ctx.conversation_id),
+                "message_id": str(ctx.message_id),
+            },
+        ),
+        ACTOR,
+    )
+    return source.id
+
+
+async def remember(ctx: ToolContext, a: RememberArgs) -> ToolOutcome:
+    text = " ".join(a.content.split())
+    if not text:
+        raise ToolError("content is empty: say what to remember")
+    existing = await ctx.session.scalar(
+        select(Memory).where(
+            Memory.status == MemoryStatus.active, func.lower(Memory.content) == text.lower()
+        )
+    )
+    if existing is not None:
+        return ToolOutcome(
+            data={"already_remembered": memory_view(existing)},
+            summary=f"Already remembered: {svc.memories.label(existing)}",
+            entity_type=EntityType.memory,
+            entity_id=existing.id,
+        )
+    try:
+        data = MemoryCreate(
+            content=text,
+            kind=a.kind,
+            person_id=_uuid(a.person_id, "person_id"),
+            project_id=_uuid(a.project_id, "project_id"),
+            source_id=await _chat_source(ctx),
+        )
+    except ValidationError as exc:
+        raise ToolError(_first_error(exc)) from exc
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    memory = await svc.memories.create(ctx.session, data, ACTOR)
+    return ToolOutcome(
+        data={"remembered": memory_view(memory)},
+        summary=f"Remembered: {svc.memories.label(memory)}",
+        entity_type=EntityType.memory,
+        entity_id=memory.id,
+    )
+
+
+class UpdateMemoryArgs(ToolArgs):
+    memory_id: str = Field(description="Id of the memory, from the context or search_memory")
+    content: str | None = Field(default=None, description="The corrected memory")
+    kind: MemoryKind | None = None
+    status: MemoryStatus | None = Field(
+        default=None, description="archived = forget it (the user can restore it), active = restore"
+    )
+
+    @field_validator("kind", "status", mode="before")
+    @classmethod
+    def _lower(cls, v: Any) -> Any:
+        return v.strip().lower() if isinstance(v, str) else v
+
+
+async def update_memory(ctx: ToolContext, a: UpdateMemoryArgs) -> ToolOutcome:
+    memory_id = await resolve_id(
+        ctx.session, Memory, a.memory_id, noun="memory", hint="search_memory"
+    )
+    changes: dict[str, Any] = {}
+    if a.content is not None:
+        changes["content"] = " ".join(a.content.split())
+    if a.kind is not None:
+        changes["kind"] = a.kind
+    if a.status is not None:
+        changes["status"] = a.status
+    if not changes:
+        raise ToolError("Nothing to change: give content, kind or status")
+    try:
+        data = MemoryUpdate(**changes)
+    except ValidationError as exc:
+        raise ToolError(_first_error(exc)) from exc
+    memory = await svc.memories.update(ctx.session, memory_id, data, ACTOR)
+    verb = "Forgot" if a.status == MemoryStatus.archived else "Updated memory"
+    return ToolOutcome(
+        data={"updated": memory_view(memory)},
+        summary=f"{verb}: {svc.memories.label(memory)}",
+        entity_type=EntityType.memory,
+        entity_id=memory.id,
+    )
+
+
 def _is_none(value: str) -> bool:
     return value.strip().lower() in ("", "none", "null", "clear", "remove")
 
@@ -503,6 +690,14 @@ ALL_TOOLS: list[Tool] = [
         Permission.read,
         search_commitments,
     ),
+    Tool(
+        "search_memory",
+        "Search everything stored (memories, people, projects, tasks, events, commitments, "
+        "notes) by meaning as well as words. Use it when the context does not have the answer.",
+        SearchMemoryArgs,
+        Permission.read,
+        search_memory,
+    ),
     Tool("create_task", "Create a new task.", CreateTaskArgs, Permission.write, create_task),
     Tool(
         "update_task",
@@ -510,6 +705,20 @@ ALL_TOOLS: list[Tool] = [
         UpdateTaskArgs,
         Permission.write,
         update_task,
+    ),
+    Tool(
+        "remember",
+        "Save a lasting fact, preference or instruction to long-term memory.",
+        RememberArgs,
+        Permission.write,
+        remember,
+    ),
+    Tool(
+        "update_memory",
+        "Correct a memory, or forget it (status archived).",
+        UpdateMemoryArgs,
+        Permission.write,
+        update_memory,
     ),
 ]
 

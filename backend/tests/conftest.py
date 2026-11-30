@@ -1,6 +1,9 @@
 import asyncio
+import hashlib
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -39,6 +42,34 @@ def make_settings(**overrides) -> Settings:
     return Settings(**base)
 
 
+# Words that mean the same thing share a dimension, so the fake embedding model
+# finds "teeth" when the text says "dentist": a meaning match with no shared word.
+CONCEPTS = [
+    {"dentist", "dental", "teeth", "tooth"},
+    {"coffee", "espresso", "latte", "cafe"},
+    {"morning", "mornings", "early", "breakfast"},
+    {"meeting", "meetings", "call", "calls", "catch"},
+    {"spanish", "spain", "madrid"},
+    {"invoice", "invoices", "billing", "payment"},
+]
+EMBED_DIM = 64
+
+
+def fake_embedding(text: str) -> list[float]:
+    vector = [0.0] * EMBED_DIM
+    for word in re.findall(r"\w+", text.lower()):
+        for i, group in enumerate(CONCEPTS):
+            if word in group:
+                vector[i] += 3.0
+                break
+        else:
+            if len(word) > 2:
+                slot = int(hashlib.md5(word.encode()).hexdigest(), 16) % (EMBED_DIM - 8)
+                vector[8 + slot] += 1.0
+    norm = math.sqrt(sum(v * v for v in vector)) or 1.0
+    return [v / norm for v in vector]
+
+
 class FakeOllama:
     """In-memory stand-in for the Ollama HTTP API."""
 
@@ -52,6 +83,7 @@ class FakeOllama:
         # an httpx.Response or the "message" dict of a successful reply.
         self.chat = chat
         self.chat_bodies: list[dict] = []
+        self.embedded: list[str] = []  # every text sent to /api/embed
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(f"{request.method} {request.url.path}")
@@ -83,6 +115,17 @@ class FakeOllama:
                     "capabilities": self.capabilities.get(name, ["completion"]),
                     "model_info": {"test.context_length": 8192},
                 },
+            )
+        if path == "/api/embed":
+            body = json.loads(request.content)
+            name = body["model"]
+            normalized = name if ":" in name else f"{name}:latest"
+            if normalized not in self.models and name not in self.models:
+                return httpx.Response(404, json={"error": f"model '{name}' not found"})
+            inputs = body["input"] if isinstance(body["input"], list) else [body["input"]]
+            self.embedded.extend(inputs)
+            return httpx.Response(
+                200, json={"model": name, "embeddings": [fake_embedding(t) for t in inputs]}
             )
         if path == "/api/chat" and self.chat is not None:
             body = json.loads(request.content)

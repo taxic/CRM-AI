@@ -13,12 +13,14 @@ from app.models import (
     EventAttendee,
     Interaction,
     InteractionParticipant,
+    Memory,
     Person,
     Project,
     Task,
 )
 from app.models.enums import CommitmentStatus, EntityType, ProjectStatus, TaskStatus
 from app.schemas import entities as s
+from app.schemas import memory as ms
 from app.services.base import EntityService
 
 
@@ -237,13 +239,48 @@ class InteractionService(EntityService[Interaction]):
         return {"participants": [[str(p.person_id), p.role.value] for p in obj.participants]}
 
 
+class MemoryService(EntityService[Memory]):
+    entity_type = EntityType.memory
+    model = Memory
+    search_fields = ("content",)
+
+    def label(self, obj: Memory) -> str:
+        text = " ".join(obj.content.split())
+        return text if len(text) <= 60 else text[:57] + "..."
+
+    def order_by(self):
+        return (Memory.updated_at.desc(),)
+
+    def filter_clauses(self, f: ms.MemoryFilters):
+        clauses = []
+        if f.kind:
+            clauses.append(Memory.kind == f.kind)
+        if f.status:
+            clauses.append(Memory.status == f.status)
+        if f.person_id:
+            clauses.append(Memory.person_id == f.person_id)
+        if f.project_id:
+            clauses.append(Memory.project_id == f.project_id)
+        return clauses
+
+
 people = PersonService()
 projects = ProjectService()
 tasks = TaskService()
 events = EventService()
 commitments = CommitmentService()
 interactions = InteractionService()
+memories = MemoryService()
 
 SERVICES: dict[EntityType, EntityService] = {
-    svc.entity_type: svc for svc in (people, projects, tasks, events, commitments, interactions)
+    svc.entity_type: svc
+    for svc in (
+        people,
+        projects,
+        tasks,
+        events,
+        commitments,
+        interactions,
+        memories,
+    )
 }

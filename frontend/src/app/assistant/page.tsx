@@ -9,7 +9,9 @@ import {
   MODE_HELP,
   MODE_LABELS,
   type AssistantStatus,
+  type RecalledItem,
 } from "@/lib/assistant";
+import { recordHref } from "@/lib/memory";
 import { removeConversation, runCapabilityTest } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +21,7 @@ const EXAMPLES = [
   "What's on my calendar this week?",
   "Remind me to send the invoice to Acme by Friday 5pm, high priority",
   "I've finished the quarterly report",
+  "Matt prefers meetings before noon",
 ];
 
 export default async function AssistantPage({ searchParams }: { searchParams: Promise<{ c?: string }> }) {
@@ -38,7 +41,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
       <div className="page-head">
         <div>
           <h1>Assistant</h1>
-          <p className="muted">Runs on your local model. Changes it makes are recorded in the activity log.</p>
+          <p className="muted">Runs on your local model. Changes it makes and memories it saves are recorded in the activity log.</p>
         </div>
       </div>
 
@@ -104,6 +107,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
                     </ul>
                   ) : null}
                   <div className="bubble-text">{entry.text}</div>
+                  {entry.recalled.length ? <Recalled items={entry.recalled} /> : null}
                 </div>
               ))
             )}
@@ -114,12 +118,30 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
             <form action={removeConversation} className="chat-delete">
               <input type="hidden" name="id" value={conversation.id} />
               <button className="button small">Delete this chat</button>
-              <span className="muted small"> Tasks it created or changed are kept.</span>
+              <span className="muted small"> Tasks and memories it created or changed are kept.</span>
             </form>
           ) : null}
         </section>
       </div>
     </>
+  );
+}
+
+function Recalled({ items }: { items: RecalledItem[] }) {
+  return (
+    <details className="recalled">
+      <summary>Used {items.length} remembered item{items.length === 1 ? "" : "s"}</summary>
+      <ul>
+        {items.map((item) => {
+          const href = recordHref(item.entity_type, item.id);
+          return (
+            <li key={`${item.entity_type}:${item.id}`}>
+              {item.entity_type}: {href ? <Link href={href}>{item.title}</Link> : item.title}
+            </li>
+          );
+        })}
+      </ul>
+    </details>
   );
 }
 
@@ -143,6 +165,9 @@ function ModelBanner({ status, conversationId }: { status: AssistantStatus; conv
             <span className="badge badge-muted">{MODE_LABELS[status.mode]}</span>
             {status.mode_setting !== "auto" ? <span className="muted small"> (set by ASSISTANT_MODE)</span> : null}
             {!status.allow_writes ? <span className="muted small"> · read-only</span> : null}
+            {status.allow_writes && !status.auto_memory ? (
+              <span className="muted small"> · remembers only when asked</span>
+            ) : null}
             <p className="small muted">{MODE_HELP[status.mode]}</p>
           </>
         ) : (

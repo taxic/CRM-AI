@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api import assistant, calendar, entities, health, provenance
+from app.api import assistant, calendar, entities, health, provenance, search
 from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging, request_id_var
@@ -92,6 +92,7 @@ def create_app(
     app.include_router(provenance.router)
     app.include_router(calendar.router)
     app.include_router(assistant.router)
+    app.include_router(search.router)
     return app
 
 

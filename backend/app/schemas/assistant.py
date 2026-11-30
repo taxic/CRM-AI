@@ -39,6 +39,7 @@ class AssistantStatus(BaseModel):
     )
     capabilities: CapabilityReport | None
     allow_writes: bool
+    auto_memory: bool = True
     tools: list[ToolInfo]
 
 
@@ -56,6 +57,8 @@ class MessageRead(ReadModel):
     content: str
     tool_calls: list[dict[str, Any]]
     tool_name: str | None
+    # Assistant answers: memories and records given to the model as context.
+    recalled: list[dict[str, Any]]
     model: str | None
     mode: str | None
     created_at: datetime

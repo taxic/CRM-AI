@@ -16,6 +16,7 @@ class EntityType(StrEnum):
     event = "event"
     commitment = "commitment"
     interaction = "interaction"
+    memory = "memory"
 
 
 class Actor(StrEnum):
@@ -124,6 +125,24 @@ class ActivityAction(StrEnum):
     created = "created"
     updated = "updated"
     deleted = "deleted"
+
+
+class MemoryKind(StrEnum):
+    """What a memory is.
+
+    `fact`: something true about the user's world ("Ana's daughter is Lucia").
+    `preference`: how the user likes things ("prefers meetings before noon").
+    `instruction`: how the assistant should behave ("always draft emails in Spanish").
+    """
+
+    fact = "fact"
+    preference = "preference"
+    instruction = "instruction"
+
+
+class MemoryStatus(StrEnum):
+    active = "active"
+    archived = "archived"
 
 
 class MessageRole(StrEnum):
