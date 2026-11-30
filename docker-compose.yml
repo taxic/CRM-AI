@@ -46,6 +46,29 @@ services:
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
 
+  # Background jobs: reminders, scheduled automations, search indexing.
+  # Same image as the backend; only one worker is ever active (database lock).
+  worker:
+    build: ./backend
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-opsys}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-opsys}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # The image's health check probes the API port, which the worker does not
+    # serve; its health shows on the dashboard (System status) instead.
+    healthcheck:
+      disable: true
+    depends_on:
+      # The backend applies migrations on start; wait for it.
+      backend:
+        condition: service_healthy
+
   frontend:
     build: ./frontend
     restart: unless-stopped

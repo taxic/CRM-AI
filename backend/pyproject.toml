@@ -15,6 +15,8 @@ dependencies = [
     "python-dateutil>=2.9,<3",
     # SQLAlchemy type for pgvector columns (semantic search, Phase 5).
     "pgvector>=0.3,<1",
+    # In-process job scheduler for the background worker (Phase 6).
+    "apscheduler>=3.10,<4",
     # IANA time zone data, so zoneinfo works even where the OS has none.
     "tzdata>=2024.1",
 ]

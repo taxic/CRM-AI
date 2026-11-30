@@ -151,3 +151,60 @@ class MessageRole(StrEnum):
     user = "user"
     assistant = "assistant"
     tool = "tool"
+
+
+class ReminderSource(StrEnum):
+    """`auto`: planned from a task's due time or an event's start.
+    `custom`: added by the user or the assistant."""
+
+    auto = "auto"
+    custom = "custom"
+
+
+class ReminderStatus(StrEnum):
+    scheduled = "scheduled"
+    sent = "sent"
+    cancelled = "cancelled"
+
+
+class NotificationKind(StrEnum):
+    reminder = "reminder"
+    automation = "automation"
+    approval = "approval"
+    system = "system"
+
+
+class NotificationStatus(StrEnum):
+    unread = "unread"
+    read = "read"
+    dismissed = "dismissed"
+
+
+class ScheduleKind(StrEnum):
+    """`daily`: at a time of day on chosen weekdays. `interval`: every N minutes."""
+
+    daily = "daily"
+    interval = "interval"
+
+
+class AutomationAction(StrEnum):
+    """`notify`: post a fixed message. `assistant`: run a prompt, post the answer."""
+
+    notify = "notify"
+    assistant = "assistant"
+
+
+class JobStatus(StrEnum):
+    succeeded = "succeeded"
+    failed = "failed"
+    # Failed, and another attempt is scheduled.
+    retrying = "retrying"
+
+
+class ApprovalStatus(StrEnum):
+    pending = "pending"
+    # Approved and carried out.
+    approved = "approved"
+    rejected = "rejected"
+    # Approved, but carrying it out failed (e.g. the task was deleted meanwhile).
+    failed = "failed"

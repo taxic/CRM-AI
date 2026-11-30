@@ -4,14 +4,17 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const LINKS = [
+  { href: "/inbox", label: "Inbox" },
   { href: "/tasks", label: "Tasks" },
   { href: "/calendar", label: "Calendar" },
   { href: "/assistant", label: "Assistant" },
   { href: "/memory", label: "Memory" },
+  { href: "/automations", label: "Automations" },
   { href: "/", label: "System status" },
 ];
 
-export function NavLinks() {
+/** `inboxCount`: unread items plus approvals waiting, shown on the Inbox link. */
+export function NavLinks({ inboxCount = 0 }: { inboxCount?: number }) {
   const pathname = usePathname();
   return (
     <nav className="nav">
@@ -25,6 +28,11 @@ export function NavLinks() {
             aria-current={active ? "page" : undefined}
           >
             {label}
+            {href === "/inbox" && inboxCount > 0 ? (
+              <span className="nav-count" aria-label={`${inboxCount} new`}>
+                {inboxCount > 99 ? "99+" : inboxCount}
+              </span>
+            ) : null}
           </Link>
         );
       })}

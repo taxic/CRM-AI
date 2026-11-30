@@ -1,6 +1,14 @@
 """ORM models. Importing this package registers every table on `Base.metadata`."""
 
 from app.models.assistant import Conversation, ConversationMessage
+from app.models.automation import (
+    Approval,
+    Automation,
+    JobRun,
+    Notification,
+    Reminder,
+    WorkerHeartbeat,
+)
 from app.models.entities import (
     Commitment,
     Event,
@@ -28,6 +36,8 @@ ENTITY_MODELS: dict[EntityType, type] = {
 __all__ = [
     "ENTITY_MODELS",
     "Activity",
+    "Approval",
+    "Automation",
     "Commitment",
     "Conversation",
     "ConversationMessage",
@@ -36,10 +46,14 @@ __all__ = [
     "Event",
     "EventAttendee",
     "Interaction",
+    "JobRun",
     "InteractionParticipant",
     "Memory",
+    "Notification",
     "Person",
     "Project",
+    "Reminder",
     "Source",
     "Task",
+    "WorkerHeartbeat",
 ]

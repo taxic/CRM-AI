@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api import assistant, calendar, entities, health, provenance, search
+from app.api import assistant, automation, calendar, entities, health, provenance, search
 from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging, request_id_var
@@ -17,6 +17,7 @@ from app.db.session import Database
 from app.llm.base import ModelProvider
 from app.llm.capabilities import CapabilityCache
 from app.llm.service import build_provider
+from app.worker.service import Worker
 
 logger = logging.getLogger("app")
 
@@ -47,7 +48,15 @@ def create_app(
         )
         # Startup never blocks on dependencies and never downloads models:
         # if Postgres or Ollama is down, the API still starts and reports it.
+        worker = None
+        if settings.worker_in_api:
+            worker = Worker(
+                settings, app.state.db, app.state.model_provider, app.state.capabilities
+            )
+            worker.start()
         yield
+        if worker is not None:
+            await worker.stop()
         await app.state.model_provider.aclose()
         await app.state.db.dispose()
         logger.info("Shutdown complete")
@@ -93,6 +102,8 @@ def create_app(
     app.include_router(calendar.router)
     app.include_router(assistant.router)
     app.include_router(search.router)
+    for router in automation.routers:
+        app.include_router(router)
     return app
 
 

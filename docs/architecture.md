@@ -12,9 +12,11 @@ with each phase; decisions that are hard to reverse are listed at the end.
             backend (FastAPI, :8000) ──► postgres (pgvector/pg16, :5432)
                 │
                 └── HTTP ──► ollama (:11434, host install or `ollama` compose profile)
+
+            worker (same image, `python -m app.worker`) ──► postgres, ollama
 ```
 
-* **frontend** renders the task list, calendar, assistant chat and status dashboard. It reads
+* **frontend** renders the inbox, task list, calendar, assistant chat, memory, automations and status dashboard. It reads
   from the backend's REST API in Next.js server components and writes through
   Next.js server actions, so the browser never needs direct access to the
   backend. It contains no business logic and never talks to Ollama.
@@ -22,6 +24,9 @@ with each phase; decisions that are hard to reverse are listed at the end.
   is documented by OpenAPI at `/docs` (Swagger UI) and `/openapi.json`.
 * **postgres** is the source of truth. It runs the pgvector image; migration
   0005 enables the `vector` extension for semantic search.
+* **worker** runs background jobs on APScheduler: reminders, scheduled
+  automations, search indexing and housekeeping. It shares the backend's code
+  and database and exposes no port.
 * **ollama** is a separate service reached only over its HTTP API. The backend
   starts and serves requests whether or not Ollama is running.
 
@@ -57,9 +62,18 @@ backend/app/
   api/provenance.py sources, links, activity log
   api/calendar.py  /api/calendar: event occurrences and tasks due in a range
   services/recurrence.py  time zones and repeat expansion (pure functions)
+  models/automation.py reminders, notifications, automations, approvals, job runs, heartbeat
+  services/reminders.py   planning automatic reminders, firing due ones, custom reminders
+  services/notifications.py  the inbox (read, dismiss, snooze)
+  services/automations.py    automation CRUD and next-run bookkeeping
+  services/schedule.py       next run of a daily/interval schedule (pure, DST-safe)
+  agent/approvals.py   approve (carry out) or reject a held assistant action
+  api/automation.py    /api/reminders, /notifications, /automations, /approvals, /worker
+  worker/service.py    the worker: advisory lock, APScheduler, retries, heartbeat
+  worker/jobs.py       the jobs themselves
 backend/alembic/   migrations: 0001_baseline (empty), 0002_core_data_model,
                    0003_event_tz_recurrence, 0004_assistant_conversations,
-                   0005_memory_and_embeddings
+                   0005_memory_and_embeddings, 0006_automation
 ```
 
 ## Health API
@@ -366,6 +380,48 @@ matches, and `/api/search/status` says why. Nothing fails because of it.
 | `POST /api/search/reindex` | Index everything waiting now (503 with a reason if the model is unusable) |
 | `/api/memories` | CRUD, filters `kind`, `status` (default `active`), `person_id`, `project_id`, `q` |
 
+## Automation (Phase 6)
+
+**Worker.** `python -m app.worker` (the `worker` compose service) takes a
+PostgreSQL advisory lock on a dedicated connection, then schedules its jobs
+with APScheduler. A second worker waits as a standby and takes over if the
+lock is released or its connection drops. Every tick it writes a heartbeat
+row, which `/api/worker` and `/api/status` read.
+
+| Job | Every | Does |
+| --- | --- | --- |
+| `reminders` | `WORKER_TICK_SECONDS` (30 s) | plan automatic reminders, send due ones to the inbox |
+| `automations` | `WORKER_TICK_SECONDS` | run automations whose `next_run_at` has passed |
+| `search-index` | `INDEXER_INTERVAL_MINUTES` (5) | embed new and changed records |
+| `housekeeping` | 6 h | prune job runs older than `JOB_HISTORY_DAYS` |
+
+A job that did something, or failed, is saved in `job_runs`; idle ticks are
+not. A failed job is retried in place (`JOB_MAX_ATTEMPTS`, waiting
+`JOB_RETRY_BASE_SECONDS` × 1, 3, 9...). Automations retry differently: a
+failed run moves `next_run_at` forward by the same backoff so other work is not
+held up, and after the last attempt the failure goes to the inbox and the
+automation returns to its schedule.
+
+**Reminders.** The planner keeps one automatic reminder per open task due, and
+per event occurrence, inside a 48 h window (unique on record + occurrence, so
+re-planning is idempotent and a cancelled one stays cancelled). Moving a due
+time or start drops the old reminder and plans a new one. Just before firing,
+an automatic reminder is checked again (task still open, occurrence still
+real, not more than 10 minutes late); otherwise it is cancelled silently.
+Custom reminders are audited in the activity log as `reminder` entries.
+
+**Approvals.** `ToolContext.hold_writes` is set for unattended runs
+(`ASSISTANT_APPROVAL=unattended`) or always. A held write is first run inside
+a savepoint that is always rolled back, so bad arguments come back to the
+model as errors exactly as in normal use; then the validated arguments are
+stored as an `Approval` with an inbox item. Approving runs the same tool
+through the same registry, audited as the assistant; if the record changed
+meanwhile (deleted, say) the approval is marked `failed` with the reason.
+
+**Inbox.** Notifications are rows with a status (unread, read, dismissed) and
+an optional `snoozed_until`: a snoozed item is hidden until then and comes
+back unread, with no job needed.
+
 ## Key decisions
 
 1. **Small internal provider interface instead of LiteLLM (for now).** Only
@@ -414,18 +470,26 @@ matches, and `/api/search/status` says why. Nothing fails because of it.
     meaning. RRF merges the two without tuning weights. Exact scans avoid
     fixing a vector dimension in the schema; an ANN index can follow once a
     model is settled.
-13. **Index on the way in, not in a background job.** Until Phase 6 adds a
-    scheduler, each search embeds a bounded batch of waiting records first,
-    so new records become findable without extra moving parts.
+13. **Index on the way in, and in the background.** Each search embeds a
+    bounded batch of waiting records first, so new records are findable at
+    once; since Phase 6 the worker also indexes everything every few minutes.
+14. **Approvals as stored pending actions, not graph interrupts.** A held
+    action is a row with a tool name and validated arguments; approving
+    replays it through the tool registry. This needs no agent runtime state,
+    survives restarts, and works the same from chat and from automations.
+    LangGraph is left for multi-step workflows (Phase 8).
+15. **One worker process with a database lock** rather than a job queue:
+    APScheduler in-process, PostgreSQL as the only state. Enough for a
+    single user; Redis/Celery can come later if ever needed.
 
 ## Not yet in place (by design)
 
 * Authentication. The stack binds to localhost only. Auth is required before
   exposing it on a network.
-* Approval-gated assistant actions (Phase 6) and streaming replies.
-* Reminders and notifications (Phase 6) and external calendar sync (Phase 7).
+* Streaming assistant replies.
+* Notifications outside the app (email, push) and external calendar sync (Phase 7).
 * Editing a single occurrence of a repeating event.
-* Background indexing (Phase 6); see the Phase 5 known gaps in the roadmap.
+* Event-based triggers for automations; see the Phase 6 known gaps in the roadmap.
 
 Database backups: `make backup` writes a `pg_dump` to `backups/`; `make
 restore FILE=...` restores one (see the README).

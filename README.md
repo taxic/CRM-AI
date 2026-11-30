@@ -7,13 +7,16 @@ nothing important gets lost.
 It runs entirely on infrastructure you control. Local models via
 [Ollama](https://ollama.com) are the default; no cloud AI is used.
 
-> **Status: Phase 5 (memory and context).** The stack runs end to end. You can
+> **Status: Phase 6 (automation).** The stack runs end to end. You can
 > manage tasks and a calendar with time zones and repeats in the web UI, and
 > talk to an assistant running on your local Ollama model: it answers
 > questions about your tasks, calendar, people, projects and commitments,
 > creates or updates tasks through the same validated, audited operations as
 > the UI, remembers lasting facts and preferences you tell it, and finds
-> related records by meaning (pgvector). See [docs/roadmap.md](docs/roadmap.md).
+> related records by meaning (pgvector). A background worker sends reminders
+> for due tasks and upcoming events to an in-app inbox and runs scheduled
+> automations; changes the assistant proposes while running on its own wait
+> for your approval. See [docs/roadmap.md](docs/roadmap.md).
 
 ## What's in the box
 
@@ -21,6 +24,7 @@ It runs entirely on infrastructure you control. Local models via
 | --- | --- | --- |
 | `frontend` | Next.js, React, TypeScript | 3000 |
 | `backend` | Python, FastAPI, Pydantic, SQLAlchemy, Alembic | 8000 (`/docs` for the API) |
+| `worker` | Same image as the backend: APScheduler jobs (reminders, automations, indexing) | none |
 | `postgres` | PostgreSQL 16 with pgvector available | 5432 |
 | `ollama` | Ollama (optional compose profile) | 11434 |
 
@@ -199,6 +203,48 @@ curl -s $API/search/status                          # model, indexed / waiting c
 curl -s -X POST $API/memories -H 'content-type: application/json' \
   -d '{"content": "Ana prefers calls to emails", "kind": "preference"}'
 ```
+
+## Reminders, automations and approvals
+
+The `worker` container runs in the background next to the API. It starts with
+`docker compose up -d --build` like everything else; **System status** shows
+whether it is running, and so do the Inbox and Automations pages when it is not.
+
+**Reminders.** Open tasks with a due time get a reminder an hour before, and
+events (every occurrence of a repeating one) 15 minutes before. Tasks due on a
+date with no time, and all-day events, are reminded at 08:00 that day. Reminders
+arrive in the **Inbox** (http://localhost:3000/inbox), where you can mark them
+read, snooze them or dismiss them; the Inbox link shows how many are new. Each
+task and event page lists its reminders: cancel the automatic one, or add your
+own. You can also ask the assistant ("remind me to call the bank on Friday at
+9"). Set `DEFAULT_TIMEZONE` in `.env` to your zone so reminders say "today at
+17:00" in your time.
+
+**Automations** (http://localhost:3000/automations) run on a schedule (a time
+on chosen weekdays, or every N minutes) and either post a fixed message to the
+Inbox or ask the assistant a question and post its answer, for example
+"every weekday at 08:00: what is overdue or due today?". **Run now** queues a
+run straight away. Each automation keeps its run history; a failed run (Ollama
+down, say) is retried twice, then reported in the Inbox.
+
+**Approvals.** When the assistant runs on its own (an automation), any change
+it wants to make (a task, a reminder, a memory) is checked and then held in the
+Inbox under "Waiting for your approval" until you approve or reject it. In the
+chat, changes still happen right away, as before. `ASSISTANT_APPROVAL=always`
+holds chat changes too; `never` lets automations change things without asking.
+
+```bash
+curl -s $API/worker                                  # is the worker running?
+curl -s "$API/worker/runs?limit=10"                  # recent job runs and errors
+curl -s $API/notifications/count                     # unread + waiting approvals
+curl -s -X POST $API/automations -H 'content-type: application/json' -d '{
+  "name": "Morning review", "schedule": "daily", "time_of_day": "08:00",
+  "weekdays": [0,1,2,3,4], "timezone": "Europe/Madrid",
+  "action": "assistant", "message": "What is overdue or due today?"}'
+```
+
+For `uvicorn --reload` development without the container, set
+`WORKER_IN_API=true`; a database lock keeps it to one active worker either way.
 
 ## Using the data API
 

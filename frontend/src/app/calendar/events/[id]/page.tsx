@@ -2,10 +2,12 @@ import Link from "next/link";
 import { deleteEvent } from "@/app/calendar/actions";
 import { DeleteButton } from "@/components/DeleteButton";
 import { EventForm } from "@/components/EventForm";
+import { Reminders } from "@/components/Reminders";
 import { getEvent, listProjects } from "@/lib/backend";
 import { eventFormValues, safeReturnPath } from "@/lib/forms";
 import { describeRule } from "@/lib/recurrence";
 import { timeZoneNames } from "@/lib/time";
+import { viewerTimeZone } from "@/lib/timezone";
 
 export const dynamic = "force-dynamic";
 
@@ -67,6 +69,12 @@ export default async function EditEventPage({
           returnTo={returnTo}
         />
       </section>
+      <Reminders
+        entityType="event"
+        entityId={event.id}
+        tz={await viewerTimeZone()}
+        hint="You get an automatic reminder before each upcoming occurrence (15 minutes by default; all-day events in the morning). Add your own below."
+      />
       <DeleteButton
         action={deleteEvent}
         id={event.id}
