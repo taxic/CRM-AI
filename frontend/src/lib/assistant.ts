@@ -4,6 +4,7 @@
  */
 
 import { request } from "./backend";
+import { recordHref } from "./memory";
 
 export type AgentMode = "tools" | "json" | "chat_only";
 
@@ -27,6 +28,7 @@ export interface AssistantStatus {
   mode: AgentMode | null;
   capabilities: CapabilityReport | null;
   allow_writes: boolean;
+  auto_memory: boolean;
   tools: { name: string; description: string; permission: "read" | "write" }[];
 }
 
@@ -39,12 +41,19 @@ export interface AgentAction {
   entity_id: string | null;
 }
 
+export interface RecalledItem {
+  entity_type: string;
+  id: string;
+  title: string;
+}
+
 export interface AgentReply {
   conversation_id: string;
   reply: string;
   mode: AgentMode;
   model: string;
   actions: AgentAction[];
+  recalled: RecalledItem[];
   steps: number;
   finished: boolean;
   error: string | null;
@@ -64,6 +73,7 @@ export interface StoredMessage {
   content: string;
   tool_calls: Record<string, unknown>[];
   tool_name: string | null;
+  recalled?: RecalledItem[];
   model: string | null;
   mode: string | null;
   created_at: string;
@@ -80,7 +90,8 @@ export const MODE_LABELS: Record<AgentMode, string> = {
 };
 
 export const MODE_HELP: Record<AgentMode, string> = {
-  tools: "The model passed the tool-calling test: it can look things up and create or update tasks.",
+  tools:
+    "The model passed the tool-calling test: it can look things up, create or update tasks, and remember things.",
   json: "Native tool calling did not pass, so actions use structured JSON replies instead. Works, but can be less reliable.",
   chat_only:
     "This model passed neither capability test. It answers from a snapshot of your data but cannot look things up or make changes.",
@@ -111,6 +122,7 @@ export interface ChatEntry {
   role: "user" | "assistant";
   text: string;
   actions: AgentAction[];
+  recalled: RecalledItem[];
   mode: string | null;
 }
 
@@ -135,11 +147,18 @@ export function chatEntries(messages: StoredMessage[]): ChatEntry[] {
   for (const m of [...messages].sort((a, b) => a.seq - b.seq)) {
     if (m.role === "user") {
       pending = [];
-      entries.push({ id: m.id, role: "user", text: m.content, actions: [], mode: null });
+      entries.push({ id: m.id, role: "user", text: m.content, actions: [], recalled: [], mode: null });
     } else if (m.role === "tool") {
       pending.push(asAction(m.tool_calls[0], m.tool_name));
     } else if (m.tool_calls.length === 0) {
-      entries.push({ id: m.id, role: "assistant", text: m.content, actions: pending, mode: m.mode });
+      entries.push({
+        id: m.id,
+        role: "assistant",
+        text: m.content,
+        actions: pending,
+        recalled: m.recalled ?? [],
+        mode: m.mode,
+      });
       pending = [];
     }
   }
@@ -148,8 +167,5 @@ export function chatEntries(messages: StoredMessage[]): ChatEntry[] {
 
 /** Where an action's record can be opened in the UI, if anywhere. */
 export function actionHref(action: AgentAction): string | null {
-  if (!action.entity_id) return null;
-  if (action.entity_type === "task") return `/tasks/${action.entity_id}`;
-  if (action.entity_type === "event") return `/calendar/events/${action.entity_id}`;
-  return null;
+  return recordHref(action.entity_type, action.entity_id);
 }

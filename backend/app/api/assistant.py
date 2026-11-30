@@ -57,6 +57,7 @@ def _status(assistant: Assistant) -> AssistantStatus:
         mode=mode if model else None,
         capabilities=report,
         allow_writes=settings.assistant_allow_writes,
+        auto_memory=settings.assistant_auto_memory,
         tools=[
             ToolInfo(name=t.name, description=t.description, permission=t.permission.value)
             for t in assistant.registry.tools.values()

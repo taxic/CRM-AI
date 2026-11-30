@@ -7,12 +7,13 @@ nothing important gets lost.
 It runs entirely on infrastructure you control. Local models via
 [Ollama](https://ollama.com) are the default; no cloud AI is used.
 
-> **Status: Phase 4 (AI foundation).** The stack runs end to end. You can
+> **Status: Phase 5 (memory and context).** The stack runs end to end. You can
 > manage tasks and a calendar with time zones and repeats in the web UI, and
 > talk to an assistant running on your local Ollama model: it answers
-> questions about your tasks, calendar, people, projects and commitments, and
+> questions about your tasks, calendar, people, projects and commitments,
 > creates or updates tasks through the same validated, audited operations as
-> the UI. See [docs/roadmap.md](docs/roadmap.md).
+> the UI, remembers lasting facts and preferences you tell it, and finds
+> related records by meaning (pgvector). See [docs/roadmap.md](docs/roadmap.md).
 
 ## What's in the box
 
@@ -157,6 +158,48 @@ If something is wrong, the error says what: `model_not_configured`,
 first request after a restart also loads the model into memory, which can take
 a minute on CPU).
 
+## Memory and search
+
+The assistant has a long-term memory: facts ("Dr Lee is my dentist"),
+preferences ("Matt prefers meetings before noon") and instructions ("keep
+replies short"). When you tell it something lasting, it saves it on its own
+and lists the save under its reply ("Remembered: ..."). Set
+`ASSISTANT_AUTO_MEMORY=false` to have it save only when you say "remember...".
+It can correct or forget (archive) a memory, but never delete one.
+
+Before every answer it is given your standing preferences and instructions,
+plus the memories and records that best match your message. Each answer has a
+"Used N remembered items" list showing exactly what it was given.
+
+The **Memory** page (http://localhost:3000/memory) lists, adds, edits, forgets
+and restores memories, shows where each came from (for a saved one, the chat
+message, word for word, with a link back to the chat), and has a search box
+over everything.
+
+Searching *by meaning* needs an embedding model; without one, search and
+recall use keywords and still work.
+
+```bash
+ollama pull nomic-embed-text          # ~270 MB, runs fine on CPU
+# in .env
+MODEL_EMBEDDING=nomic-embed-text
+docker compose up -d --build          # runs migration 0005 (enables pgvector)
+```
+
+New and changed records are indexed as you search and chat (up to
+`SEARCH_SYNC_LIMIT` per search). After setting the model the first time, press
+**Reindex** on the Memory page (or `curl -X POST $API/search/reindex`) to index
+everything at once. Switching embedding models later just needs another
+reindex; vectors from different models are never mixed.
+
+```bash
+curl -s "$API/search?q=teeth"                       # everything, by meaning and keyword
+curl -s "$API/search?q=acme&types=memory&types=task"
+curl -s $API/search/status                          # model, indexed / waiting counts
+curl -s -X POST $API/memories -H 'content-type: application/json' \
+  -d '{"content": "Ana prefers calls to emails", "kind": "preference"}'
+```
+
 ## Using the data API
 
 Interactive docs for every endpoint are at http://localhost:8000/docs. A quick
@@ -200,6 +243,12 @@ the full list with comments. The important ones:
 | `ASSISTANT_MAX_STEPS` | `6` | Most model calls for one message (stops a looping model) |
 | `ASSISTANT_HISTORY_MESSAGES` | `20` | Earlier messages of a chat sent back to the model |
 | `ASSISTANT_TEMPERATURE` | `0.2` | Lower is more predictable |
+| `ASSISTANT_AUTO_MEMORY` | `true` | `false`: the assistant saves memories only when asked |
+| `ASSISTANT_CONTEXT_MEMORIES` | `20` | Standing preferences/instructions sent with every message |
+| `ASSISTANT_CONTEXT_HITS` | `6` | Best-matching memories and records added per message |
+| `SEARCH_SYNC_LIMIT` | `64` | Records embedded before each search (the rest wait for later searches or a reindex) |
+| `SEARCH_EMBED_BATCH` | `32` | Texts per embedding request |
+| `SEARCH_MIN_SIMILARITY` | `0.35` | Meaning matches below this are dropped; lower it if related records are missed |
 | `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `text` | `json` for structured logs |
 | `DEFAULT_TIMEZONE` | `UTC` | Time zone the UI uses until it detects your browser's, and the assistant's fallback |
 

@@ -9,8 +9,8 @@ the previous one is complete and verified.
 | 2. Core data model | People, tasks, projects, events, commitments, interactions, relationships; timestamps, status and provenance | **Done** |
 | 3. Calendar and tasks | Create, view, update and complete tasks and events | **Done** |
 | 4. AI foundation | One agent on Ollama: understand requests, retrieve context, create/update tasks through validated operations; capability tests before relying on tool calling | **Done** |
-| 5. Memory and context | Contextual retrieval (pgvector), structured memory, provenance | Next |
-| 6. Automation | Background execution, scheduling, triggers, retries, reminders (APScheduler first) | |
+| 5. Memory and context | Contextual retrieval (pgvector), structured memory, provenance | **Done** (pending review) |
+| 6. Automation | Background execution, scheduling, triggers, retries, reminders (APScheduler first) | Next |
 | 7. Integrations | MCP client support and integration management; one integration first | |
 | 8. Intelligence | Prioritisation, briefings, relationship intelligence, follow-ups | |
 
@@ -57,6 +57,26 @@ the previous one is complete and verified.
 * Replies are not streamed; the page waits for the whole answer.
 * Capability test results are cached in memory and re-run after a backend
   restart (two short model calls).
-* Context is a fixed snapshot plus keyword search; semantic retrieval and
-  long-term memory are Phase 5.
+* ~~Context is a fixed snapshot plus keyword search; semantic retrieval and
+  long-term memory are Phase 5.~~ Added in Phase 5.
 * No authentication yet, so anyone who can reach the UI can use the assistant.
+
+## Phase 5 known gaps
+
+* Verified with a simulated embedding model and a simulated chat model (unit
+  tests with real PostgreSQL + pgvector, and a browser run). Search quality
+  and `SEARCH_MIN_SIMILARITY` need a check with a real embedding model such as
+  `nomic-embed-text`.
+* Indexing happens on the way into a search or chat, a bounded batch at a
+  time, plus a manual reindex. A background indexer comes with Phase 6.
+* Vectors are compared exactly (no HNSW/IVFFlat index), which is fast for a
+  personal data set of tens of thousands of records; an index can be added
+  per model once the dimension is fixed.
+* The assistant saves memories without asking; there is no approval step yet
+  (Phase 6). Every save is visible in the reply, audited, and can be edited or
+  forgotten on the Memory page.
+* No automatic merging of near-duplicate memories: only exact duplicates are
+  caught. Contradicting memories are corrected by the assistant
+  (`update_memory`) or by hand.
+* Memories can be linked to a person or project through the API, but the UI
+  does not set those links yet (people and projects still have no screens).

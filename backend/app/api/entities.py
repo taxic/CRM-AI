@@ -1,6 +1,6 @@
 """CRUD endpoints for the core entities.
 
-Every entity gets the same five routes:
+Every entity (including memories) gets the same five routes:
 
     GET    /api/<plural>          list, with filters and pagination
     POST   /api/<plural>          create            -> 201
@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_session
 from app.models.enums import Actor
 from app.schemas import entities as s
+from app.schemas import memory as ms
 from app.schemas.common import Page
 from app.services import entities as svc
 from app.services.base import EntityService
@@ -136,5 +137,14 @@ routers = [
         update_schema=s.InteractionUpdate,
         read_schema=s.InteractionRead,
         filters_schema=s.InteractionFilters,
+    ),
+    crud_router(
+        svc.memories,
+        path="memories",
+        tag="memory",
+        create_schema=ms.MemoryCreate,
+        update_schema=ms.MemoryUpdate,
+        read_schema=ms.MemoryRead,
+        filters_schema=ms.MemoryFilters,
     ),
 ]

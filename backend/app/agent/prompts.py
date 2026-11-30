@@ -45,6 +45,28 @@ does not support actions, and that they can do it on the Tasks page or switch to
 model that supports tool calling.
 """
 
+MEMORY_AUTO = """
+Long-term memory:
+- When the user tells you something lasting about themselves, the people they deal
+  with or their projects (a fact, a preference, or an instruction for you), save it
+  with remember, one short self-contained sentence per memory, then mention briefly
+  that you saved it. Use names, not pronouns ("Ana prefers calls", not "she prefers calls").
+- Do not save one-off requests, tasks, events, or anything already listed under
+  "Things you remember". To correct a memory, use update_memory with its id.
+- Follow the user's instructions and preferences from memory.
+"""
+
+MEMORY_ASK = """
+Long-term memory:
+- Save a memory with remember only when the user explicitly asks you to remember
+  something. To correct or forget a memory, use update_memory with its id.
+- Follow the user's instructions and preferences from memory.
+"""
+
+MEMORY_READ = """
+Follow the user's instructions and preferences listed under "Things you remember".
+"""
+
 CONTEXT = """
 Current context:
 {snapshot}
@@ -59,15 +81,29 @@ def tool_catalog(specs: list[ToolSpec]) -> str:
     return "\n".join(lines)
 
 
-def system_prompt(mode: str, snapshot: str, specs: list[ToolSpec], *, writes: bool) -> str:
+def system_prompt(
+    mode: str,
+    snapshot: str,
+    specs: list[ToolSpec],
+    *,
+    writes: bool,
+    auto_memory: bool = True,
+    memory: str = "",
+) -> str:
     parts = [BASE]
+    can_remember = any(t.name == "remember" for t in specs)
     if mode == "chat_only" or not specs:
         parts.append(CHAT_ONLY)
+        parts.append(MEMORY_READ)
     else:
         parts.append(TOOLS if writes else READ_ONLY_TOOLS)
+        if can_remember:
+            parts.append(MEMORY_AUTO if auto_memory else MEMORY_ASK)
+        else:
+            parts.append(MEMORY_READ)
         if mode == "json":
             parts.append(JSON_PROTOCOL.format(catalog=tool_catalog(specs)))
-    parts.append(CONTEXT.format(snapshot=snapshot))
+    parts.append(CONTEXT.format(snapshot=snapshot + ("\n\n" + memory if memory else "")))
     return "\n".join(p.strip("\n") + "\n" for p in parts)
 
 

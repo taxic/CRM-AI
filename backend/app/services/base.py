@@ -12,12 +12,12 @@ import uuid
 from collections.abc import Sequence
 from typing import Any, ClassVar
 
-from sqlalchemy import Select, func, inspect, or_, select
+from sqlalchemy import Select, delete, func, inspect, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import InvalidDataError, NotFoundError
 from app.db.base import Base
-from app.models import EntityLink, Person, Project, Source
+from app.models import Embedding, EntityLink, Person, Project, Source
 from app.models.common import utcnow
 from app.models.enums import ActivityAction, Actor, EntityType
 from app.schemas.common import InputModel, ListFilters
@@ -180,6 +180,12 @@ class EntityService[M: Base]:
         snapshot = {**column_values(obj), **self.children_snapshot(obj)}
         label = self.label(obj)
         removed_links = await delete_links_for(session, self.entity_type, ident)
+        # The search index is derived data: drop the record's vectors with it.
+        await session.execute(
+            delete(Embedding).where(
+                Embedding.entity_type == self.entity_type.value, Embedding.entity_id == ident
+            )
+        )
         await session.delete(obj)
         await session.flush()
         activity.record(

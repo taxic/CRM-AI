@@ -194,6 +194,17 @@ class OllamaProvider(ModelProvider):
             completion_tokens=data.get("eval_count"),
         )
 
+    async def embed(self, model: str, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        response = await self._request("POST", "/api/embed", json={"model": model, "input": texts})
+        if response.is_error:
+            raise _chat_error(model, response, endpoint="/api/embed")
+        vectors = response.json().get("embeddings")
+        if not isinstance(vectors, list) or len(vectors) != len(texts):
+            raise ModelProviderError("Ollama /api/embed returned an unexpected response")
+        return vectors
+
     async def aclose(self) -> None:
         await self._client.aclose()
 
@@ -223,17 +234,19 @@ def _parse_tool_call(raw: dict[str, Any]) -> ToolCall:
     return ToolCall(name=str(fn.get("name") or ""), arguments=args)
 
 
-def _chat_error(model: str, response: httpx.Response) -> ModelProviderError:
+def _chat_error(
+    model: str, response: httpx.Response, endpoint: str = "/api/chat"
+) -> ModelProviderError:
     try:
         detail = str(response.json().get("error") or "")
     except ValueError:
         detail = response.text[:300]
     if response.status_code == 404:
         return ModelNotFoundError(f"Model '{model}' is not installed in Ollama")
-    if "does not support" in detail:
+    if "not support" in detail:
         return CapabilityNotSupportedError(detail)
     return ModelProviderError(
-        f"Ollama /api/chat returned HTTP {response.status_code}: {detail or 'no detail'}"
+        f"Ollama {endpoint} returned HTTP {response.status_code}: {detail or 'no detail'}"
     )
 
 

@@ -20,9 +20,8 @@ with each phase; decisions that are hard to reverse are listed at the end.
   backend. It contains no business logic and never talks to Ollama.
 * **backend** owns all business logic, data access and model access. Its API
   is documented by OpenAPI at `/docs` (Swagger UI) and `/openapi.json`.
-* **postgres** is the source of truth. The pgvector image is used so semantic
-  retrieval can be switched on later with `CREATE EXTENSION vector`, but the
-  extension is not enabled yet.
+* **postgres** is the source of truth. It runs the pgvector image; migration
+  0005 enables the `vector` extension for semantic search.
 * **ollama** is a separate service reached only over its HTTP API. The backend
   starts and serves requests whether or not Ollama is running.
 
@@ -48,7 +47,10 @@ backend/app/
   agent/assistant.py   the agent loop, mode fallback, conversation storage
   agent/tools.py       the assistant's tools (validated, audited service calls)
   agent/context.py     context snapshot sent with every request
-  agent/prompts.py     system prompts per mode
+  agent/prompts.py     system prompts per mode (and memory rules)
+  models/memory.py     memories and the embeddings index
+  services/search.py   documents, indexing, hybrid search (pgvector + keyword)
+  api/search.py        /api/search, /api/search/status, /api/search/reindex
   api/assistant.py     /api/assistant: status, capability test, chat, conversations
   api/health.py    /api/health, /api/health/db, /api/health/ollama, /api/status
   api/entities.py  CRUD routes for people, projects, tasks, events, commitments, interactions
@@ -56,7 +58,8 @@ backend/app/
   api/calendar.py  /api/calendar: event occurrences and tasks due in a range
   services/recurrence.py  time zones and repeat expansion (pure functions)
 backend/alembic/   migrations: 0001_baseline (empty), 0002_core_data_model,
-                   0003_event_tz_recurrence, 0004_assistant_conversations
+                   0003_event_tz_recurrence, 0004_assistant_conversations,
+                   0005_memory_and_embeddings
 ```
 
 ## Health API
@@ -306,6 +309,63 @@ The `/assistant` page shows the model and mode with an explanation, the chat
 list, each answer with the actions behind it (linked to the task), and a
 re-test button.
 
+## Memory and context (Phase 5)
+
+```
+ user message ──► recall()                                        app/agent/context.py
+                   ├─ standing preferences + instructions (always)
+                   └─ SearchEngine.search(message)                 app/services/search.py
+                        ├─ sync: embed new/changed records (bounded) ──► Ollama /api/embed
+                        ├─ meaning: pgvector cosine distance, same model only
+                        ├─ keyword: ILIKE over each type's search fields
+                        └─ merge: reciprocal rank fusion
+                  ──► "Things you remember" + "Records that may be related" in the prompt
+                  ──► recalled items stored on the answer, shown in the chat
+ model ──► remember / update_memory / search_memory tools ──► MemoryService (audited)
+```
+
+**Memories** (`memories` table, `EntityType.memory`) are core records like
+tasks: UUID, timestamps, `origin`, `source_id`, activity log, links. Fields:
+`content` (one statement), `kind` (`fact`, `preference`, `instruction`),
+`status` (`active`, `archived` = forgotten but kept), optional `person_id` /
+`project_id`, and `last_recalled_at` (bookkeeping; does not change
+`updated_at` or the audit log). Routes are the standard CRUD set at
+`/api/memories`; the list defaults to active memories.
+
+**Provenance of saved memories.** When the assistant saves a memory, the
+user's chat message is recorded once as a `message` source (exact text as
+the excerpt, `uri` back to the chat, conversation and message ids in
+metadata), and the memory points at it. The chat message's stored id is the
+one in the source, so the trail is exact.
+
+**Assistant tools.** `search_memory` (read) searches every record type;
+`remember` and `update_memory` (write, so off with
+`ASSISTANT_ALLOW_WRITES=false`) create and correct or archive memories.
+Exact duplicates of an active memory are not saved twice. There is no delete
+tool. `ASSISTANT_AUTO_MEMORY` switches the prompt between "save lasting facts
+on your own" and "only when asked"; the tool exists either way.
+
+**Search index.** `embeddings` holds one vector per (record, embedding
+model), with a hash of the text that was embedded. The text is a short
+document built per record type (`search.document()`). A record is waiting
+when it has no vector for the current model or changed since it was
+indexed; if its text hash is unchanged it is just marked current, so edits
+to fields outside the document (e.g. priority) cost no model call. Deleting
+a record deletes its vectors. The vector column has no fixed dimension and
+queries always filter on the model, so models of any size can coexist and a
+model switch only needs a reindex.
+
+**Degrading.** No `MODEL_EMBEDDING`, model not installed, Ollama down: search
+returns keyword results with a `notice`, the assistant's recall uses keyword
+matches, and `/api/search/status` says why. Nothing fails because of it.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/search?q=&types=&limit=` | Hybrid search; each hit has type, id, title, snippet, `matched_by` (`semantic`, `keyword`) and similarity |
+| `GET /api/search/status` | Embedding model, whether it works, records vs indexed per type, waiting count |
+| `POST /api/search/reindex` | Index everything waiting now (503 with a reason if the model is unusable) |
+| `/api/memories` | CRUD, filters `kind`, `status` (default `active`), `person_id`, `project_id`, `q` |
+
 ## Key decisions
 
 1. **Small internal provider interface instead of LiteLLM (for now).** Only
@@ -349,6 +409,14 @@ re-test button.
 11. **Hard deletes, with history kept in the activity log.** Archiving is a
     status (`archived`) where it is meaningful. A deleted record's final
     values remain in its `deleted` activity entry.
+12. **Hybrid search with reciprocal rank fusion, exact vector scan.** Keyword
+    matching catches names and ids that embeddings blur; embeddings catch
+    meaning. RRF merges the two without tuning weights. Exact scans avoid
+    fixing a vector dimension in the schema; an ANN index can follow once a
+    model is settled.
+13. **Index on the way in, not in a background job.** Until Phase 6 adds a
+    scheduler, each search embeds a bounded batch of waiting records first,
+    so new records become findable without extra moving parts.
 
 ## Not yet in place (by design)
 
@@ -357,7 +425,7 @@ re-test button.
 * Approval-gated assistant actions (Phase 6) and streaming replies.
 * Reminders and notifications (Phase 6) and external calendar sync (Phase 7).
 * Editing a single occurrence of a repeating event.
-* Semantic search (pgvector) over records (Phase 5).
+* Background indexing (Phase 6); see the Phase 5 known gaps in the roadmap.
 
 Database backups: `make backup` writes a `pg_dump` to `backups/`; `make
 restore FILE=...` restores one (see the README).

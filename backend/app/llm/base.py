@@ -135,5 +135,10 @@ class ModelProvider(ABC):
         for availability problems.
         """
 
+    async def embed(self, model: str, texts: list[str]) -> list[list[float]]:
+        """One vector per text, in order. Raises the usual ModelProviderError
+        subclasses; CapabilityNotSupportedError if the model cannot embed."""
+        raise CapabilityNotSupportedError(f"{self.name} does not support embeddings")
+
     async def aclose(self) -> None:  # pragma: no cover - optional hook
         return None

@@ -5,7 +5,8 @@ Flow for one user message:
 1. Pick the agent mode for the configured chat model (from live capability
    tests, see app/llm/capabilities.py, unless ASSISTANT_MODE forces one).
 2. Build a context snapshot (overdue/upcoming tasks, the week's events, open
-   commitments) and the system prompt for that mode.
+   commitments), recall what is remembered (standing preferences and the
+   memories/records matching the message), and the system prompt for that mode.
 3. Loop, at most ASSISTANT_MAX_STEPS model calls: the model either asks for
    tools, which run through the validated tool registry, or gives its answer.
 4. Save the whole exchange (user message, tool calls, tool results, answer) to
@@ -27,7 +28,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent import prompts
-from app.agent.context import build_snapshot
+from app.agent.context import build_snapshot, recall
 from app.agent.tools import ToolContext, ToolOutcome, ToolRegistry, to_text
 from app.core.config import Settings
 from app.core.errors import NotFoundError, ServiceUnavailableError
@@ -45,6 +46,7 @@ from app.llm.capabilities import AgentMode, CapabilityCache, CapabilityReport
 from app.models import Conversation, ConversationMessage
 from app.models.enums import EntityType, MessageRole
 from app.services.recurrence import get_zone
+from app.services.search import SearchEngine
 
 logger = logging.getLogger(__name__)
 
@@ -60,12 +62,19 @@ class AgentAction(BaseModel):
     entity_id: uuid.UUID | None = None
 
 
+class RecalledItem(BaseModel):
+    entity_type: EntityType
+    id: uuid.UUID
+    title: str
+
+
 class AgentReply(BaseModel):
     conversation_id: uuid.UUID
     reply: str
     mode: AgentMode
     model: str
     actions: list[AgentAction]
+    recalled: list[RecalledItem] = []
     steps: int
     finished: bool
     error: str | None = None
@@ -79,6 +88,8 @@ class Turn:
     content: str = ""
     calls: list[dict[str, Any]] = field(default_factory=list)
     tool_name: str | None = None
+    id: uuid.UUID | None = None
+    recalled: list[dict[str, Any]] = field(default_factory=list)
 
 
 def model_error(exc: ModelProviderError, model: str) -> ServiceUnavailableError:
@@ -115,6 +126,7 @@ class Assistant:
         self.capabilities = capabilities
         self.clock = clock
         self.registry = ToolRegistry.default(allow_writes=settings.assistant_allow_writes)
+        self.search = SearchEngine(provider, settings)
 
     @property
     def model(self) -> str:
@@ -165,9 +177,27 @@ class Assistant:
 
         now = self.clock()
         snapshot = await build_snapshot(session, now, tz)
-        ctx = ToolContext(session=session, tz=tz, now=now)
+        memory = await recall(
+            session,
+            self.search,
+            text,
+            standing_limit=self.settings.assistant_context_memories,
+            hit_limit=self.settings.assistant_context_hits,
+            now=now,
+        )
+        user_turn = Turn(MessageRole.user, text, id=uuid.uuid4())
+        ctx = ToolContext(
+            session=session,
+            tz=tz,
+            now=now,
+            search=self.search,
+            conversation_id=conversation.id,
+            conversation_title=conversation.title,
+            message_id=user_turn.id,
+            message_text=text,
+        )
 
-        new_turns: list[Turn] = [Turn(MessageRole.user, text)]
+        new_turns: list[Turn] = [user_turn]
         actions: list[AgentAction] = []
         final: str | None = None
         error: str | None = None
@@ -176,7 +206,12 @@ class Assistant:
         while steps < self.settings.assistant_max_steps:
             specs = [] if mode == "chat_only" else self.registry.specs
             system = prompts.system_prompt(
-                mode, snapshot.text, specs, writes=self.settings.assistant_allow_writes
+                mode,
+                snapshot.text,
+                specs,
+                writes=self.settings.assistant_allow_writes,
+                auto_memory=self.settings.assistant_auto_memory,
+                memory=memory.text,
             )
             messages = [ChatMessage(role="system", content=system)] + render(
                 history + new_turns, mode
@@ -227,7 +262,7 @@ class Assistant:
             final = (
                 "Done." if any(a.ok for a in actions) else "(The model returned an empty reply.)"
             )
-        new_turns.append(Turn(MessageRole.assistant, final))
+        new_turns.append(Turn(MessageRole.assistant, final, recalled=memory.items))
 
         await self._save(session, conversation, new_turns, model=model, mode=mode)
         return AgentReply(
@@ -236,6 +271,7 @@ class Assistant:
             mode=mode,
             model=model,
             actions=actions,
+            recalled=[RecalledItem.model_validate(i) for i in memory.items],
             steps=steps,
             finished=finished,
             error=error,
@@ -316,6 +352,7 @@ class Assistant:
             is_assistant = turn.role == MessageRole.assistant
             session.add(
                 ConversationMessage(
+                    **({"id": turn.id} if turn.id else {}),
                     conversation_id=conversation.id,
                     seq=seq,
                     role=turn.role,
@@ -324,6 +361,7 @@ class Assistant:
                     tool_name=turn.tool_name,
                     model=model if is_assistant else None,
                     mode=mode if is_assistant else None,
+                    recalled=turn.recalled,
                 )
             )
         conversation.updated_at = self.clock()

@@ -47,6 +47,9 @@ class ConversationMessage(IdMixin, Base):
         JSONB, default=list, server_default="[]"
     )
     tool_name: Mapped[str | None] = mapped_column(String(100))
+    # role=assistant answers: the memories and records retrieved as context
+    # for this answer ({entity_type, id, title}), so the UI can show them.
+    recalled: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default="[]")
     # Which model and agent mode produced an assistant message.
     model: Mapped[str | None] = mapped_column(String(200))
     mode: Mapped[str | None] = mapped_column(String(32))

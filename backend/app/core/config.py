@@ -60,6 +60,24 @@ class Settings(BaseSettings):
     assistant_temperature: float = Field(default=0.2, ge=0, le=2)
     # Off: the assistant can read and answer, but has no create/update tools.
     assistant_allow_writes: bool = True
+    # On: the assistant saves lasting facts and preferences it hears on its
+    # own (each save is shown in its reply). Off: only when asked to remember.
+    assistant_auto_memory: bool = True
+    # Context added to every message: standing preferences/instructions, and
+    # the records and memories that best match the message.
+    assistant_context_memories: int = Field(default=20, ge=0, le=100)
+    assistant_context_hits: int = Field(default=6, ge=0, le=30)
+
+    # --- Memory and search (Phase 5) -------------------------------------
+    # Records embedded before a search runs, so new records become findable
+    # without a background job. The rest is picked up by later searches or
+    # by POST /api/search/reindex.
+    search_sync_limit: int = Field(default=64, ge=0, le=10_000)
+    search_embed_batch: int = Field(default=32, ge=1, le=512)
+    # Meaning matches below this cosine similarity are dropped. Depends on the
+    # embedding model; lower it if relevant records are missed.
+    search_min_similarity: float = Field(default=0.35, ge=-1, le=1)
+
     # Time zone used to interpret times like "Friday 5pm" when the caller does
     # not send one (the web UI sends the browser's).
     default_timezone: str = "UTC"

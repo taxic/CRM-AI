@@ -723,3 +723,84 @@ textarea {
 .chat-delete {
   margin: 0;
 }
+
+/* --- memory (Phase 5) ------------------------------------------------- */
+.memory-list,
+.search-hits {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.memory-row,
+.search-hit {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.memory-row:first-child,
+.search-hit:first-child {
+  border-top: none;
+}
+.memory-row form {
+  margin: 0;
+}
+.memory-row > .badge,
+.search-hit > .badge {
+  flex: 0 0 auto;
+  min-width: 84px;
+  text-align: center;
+}
+.memory-main,
+.search-hit > div {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+.memory-content {
+  color: var(--text);
+  text-decoration: none;
+}
+.memory-content:hover {
+  text-decoration: underline;
+}
+.badge-kind-fact {
+  background: var(--muted-bg);
+  color: var(--muted-fg);
+}
+.badge-kind-preference {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+.badge-kind-instruction {
+  background: var(--task-bg);
+  color: var(--task-fg);
+}
+.excerpt {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+.recalled {
+  margin: 6px 0 0;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.recalled a {
+  color: inherit;
+}
+@media (max-width: 640px) {
+  .memory-row,
+  .search-hit {
+    flex-wrap: wrap;
+  }
+  .memory-row > .badge,
+  .search-hit > .badge {
+    min-width: 0;
+  }
+}
