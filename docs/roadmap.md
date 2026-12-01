@@ -10,8 +10,8 @@ the previous one is complete and verified.
 | 3. Calendar and tasks | Create, view, update and complete tasks and events | **Done** |
 | 4. AI foundation | One agent on Ollama: understand requests, retrieve context, create/update tasks through validated operations; capability tests before relying on tool calling | **Done** |
 | 5. Memory and context | Contextual retrieval (pgvector), structured memory, provenance | **Done** |
-| 6. Automation | Background execution, scheduling, triggers, retries, reminders (APScheduler first) | **Done** (pending review) |
-| 7. Integrations | MCP client support and integration management; one integration first | Next |
+| 6. Automation | Background execution, scheduling, triggers, retries, reminders (APScheduler first) | **Done** |
+| 7. Integrations | MCP client support and integration management; one integration first (Google Calendar + Gmail, read-only) | **Done** (pending review) |
 | 8. Intelligence | Prioritisation, briefings, relationship intelligence, follow-ups | |
 
 ## Phase 1 known gaps
@@ -102,3 +102,21 @@ the previous one is complete and verified.
 * The worker is a single active process with a standby takeover (Postgres
   advisory lock), not a distributed queue; Redis/Celery is not needed at this
   scale.
+
+## Phase 7 known gaps
+
+* Google is read-only and one-way: events come into the app, nothing is
+  written back, and local edits to imported events are overwritten by the
+  next change in Google. Two-way sync is a later step.
+* Changed or cancelled single occurrences of a repeating Google event are not
+  imported (the app cannot store occurrence exceptions yet), so a moved or
+  cancelled instance still shows at its original time.
+* Gmail only records emails with people who already exist (matched by email
+  address); suggesting new people or commitments from mail is Phase 8.
+* Google apps left in "Testing" mode need a new sign-in every 7 days.
+* MCP: one connection per tool call (no persistent sessions, no server-sent
+  notifications, prompts or resources); stdio servers run inside the backend
+  container and are off by default. An MCP server's "read-only" label is only a
+  hint: the user decides each tool's tier.
+* Verified against a fake Google API and a local MCP server only; a real
+  Google sign-in still needs a check on Raquel's machine.

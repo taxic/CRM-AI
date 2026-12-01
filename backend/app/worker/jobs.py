@@ -22,10 +22,18 @@ from app.agent.assistant import Assistant
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.session import Database
+from app.integrations import google_sync
+from app.integrations.google import GoogleAuthError
 from app.llm.base import ModelProvider, ModelProviderError
 from app.llm.capabilities import CapabilityCache
-from app.models import Automation, JobRun
-from app.models.enums import AutomationAction, JobStatus, NotificationKind
+from app.models import Automation, Integration, JobRun
+from app.models.enums import (
+    AutomationAction,
+    IntegrationKind,
+    IntegrationStatus,
+    JobStatus,
+    NotificationKind,
+)
 from app.services import reminders
 from app.services.automations import compute_next
 from app.services.notifications import notify
@@ -35,6 +43,7 @@ from app.services.search import SearchEngine, provider_problem
 logger = logging.getLogger(__name__)
 
 AUTOMATION_BATCH = 20
+INTEGRATION_BATCH = 10
 
 
 def retry_delay(settings: Settings, attempt: int) -> timedelta:
@@ -236,6 +245,120 @@ class Jobs:
                     finished_at=now,
                     status=JobStatus.failed if final else JobStatus.retrying,
                     attempt=attempt,
+                    error=error[:2000],
+                )
+            )
+            await session.commit()
+
+    # --- integrations -------------------------------------------------------------
+
+    async def integrations(self) -> str | None:
+        now = self.clock()
+        async with self.db.sessionmaker() as session:
+            due = list(
+                await session.scalars(
+                    select(Integration.id)
+                    .where(
+                        Integration.kind == IntegrationKind.google,
+                        Integration.enabled.is_(True),
+                        Integration.status.in_(
+                            [IntegrationStatus.connected, IntegrationStatus.error]
+                        ),
+                        Integration.next_sync_at.is_not(None),
+                        Integration.next_sync_at <= now,
+                    )
+                    .order_by(Integration.next_sync_at, Integration.id)
+                    .limit(INTEGRATION_BATCH)
+                )
+            )
+        for integration_id in due:
+            await self.sync_integration(integration_id)
+        return None
+
+    async def sync_integration(self, integration_id) -> bool:
+        """Sync one due integration. Never raises; each sync is recorded on its own."""
+        started = self.clock()
+        every = timedelta(minutes=self.settings.integration_sync_minutes)
+        async with self.db.sessionmaker() as session:
+            integration = await session.scalar(
+                select(Integration)
+                .where(Integration.id == integration_id)
+                .with_for_update(skip_locked=True)
+            )
+            if (
+                integration is None
+                or integration.next_sync_at is None
+                or integration.next_sync_at > started
+            ):
+                return False
+            failures = int((integration.state or {}).get("failures") or 0)
+            try:
+                result = await google_sync.sync(session, self.settings, integration, started)
+            except Exception as exc:  # noqa: BLE001 - every failure is recorded
+                await session.rollback()
+                error = error_text(exc)
+                logger.warning("Sync of integration %s failed: %s", integration_id, error)
+                await self._sync_failed(
+                    integration_id, started, error, failures + 1, isinstance(exc, GoogleAuthError)
+                )
+                return True
+            now = self.clock()
+            integration.last_sync_at = now
+            integration.next_sync_at = now + every
+            integration.status = IntegrationStatus.connected
+            notes = "; ".join(result.notes[:5]) or None
+            integration.last_error = None
+            integration.state = {**(integration.state or {}), "failures": 0, "notes": notes}
+            summary = result.summary()
+            if summary or failures:
+                session.add(
+                    JobRun(
+                        job="integration-sync",
+                        integration_id=integration_id,
+                        started_at=started,
+                        finished_at=now,
+                        status=JobStatus.succeeded,
+                        attempt=failures + 1,
+                        summary=f"{integration.name}: {summary or 'up to date'}",
+                    )
+                )
+            await session.commit()
+            if summary:
+                logger.info("Synced %s: %s", integration.name, summary)
+            return True
+
+    async def _sync_failed(
+        self, integration_id, started: datetime, error: str, failures: int, auth: bool
+    ) -> None:
+        now = self.clock()
+        async with self.db.sessionmaker() as session:
+            integration = await session.get(Integration, integration_id)
+            if integration is None:
+                return
+            integration.last_error = error[:2000]
+            integration.state = {**(integration.state or {}), "failures": failures}
+            if auth:
+                # Nothing will work until the user signs in again.
+                integration.status = IntegrationStatus.needs_auth
+                integration.next_sync_at = None
+                notify(
+                    session,
+                    kind=NotificationKind.system,
+                    title=f"{integration.name} needs you to sign in again",
+                    body=error[:1000],
+                )
+            else:
+                integration.status = IntegrationStatus.error
+                every = timedelta(minutes=self.settings.integration_sync_minutes)
+                integration.next_sync_at = now + min(every, retry_delay(self.settings, failures))
+            session.add(
+                JobRun(
+                    job="integration-sync",
+                    integration_id=integration_id,
+                    started_at=started,
+                    finished_at=now,
+                    status=JobStatus.failed,
+                    attempt=failures,
                     error=error[:2000],
                 )
             )

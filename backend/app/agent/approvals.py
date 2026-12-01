@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.tools import ToolContext, ToolRegistry
+from app.core.config import Settings
 from app.core.errors import AppError, NotFoundError
 from app.models import Approval, Conversation
 from app.models.enums import ApprovalStatus
@@ -48,12 +49,17 @@ async def approve(
     *,
     search: SearchEngine | None,
     now: datetime,
+    settings: Settings | None = None,
 ) -> Approval:
     approval = await get(session, ident, lock=True)
     _check_pending(approval)
     # Every write tool, even if writes were turned off after it was proposed:
     # the user is the one deciding now.
-    registry = ToolRegistry.default(allow_writes=True)
+    registry = (
+        await ToolRegistry.load(session, settings, allow_writes=True)
+        if settings is not None
+        else ToolRegistry.default(allow_writes=True)
+    )
     title = None
     if approval.conversation_id:
         title = await session.scalar(

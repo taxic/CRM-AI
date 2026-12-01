@@ -269,6 +269,7 @@ class JobRunRead(ReadModel):
     id: uuid.UUID
     job: str
     automation_id: uuid.UUID | None
+    integration_id: uuid.UUID | None = None
     started_at: datetime
     finished_at: datetime | None
     status: JobStatus

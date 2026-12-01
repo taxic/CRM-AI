@@ -22,6 +22,7 @@ Permission tiers:
 Tools never see credentials, settings or raw SQL.
 """
 
+import copy
 import json
 import logging
 import uuid
@@ -36,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.core.errors import AppError
 from app.llm.base import ToolSpec
 from app.models import Approval, Event, Memory, Reminder, Task
@@ -121,13 +123,21 @@ class Tool:
     args: type[ToolArgs]
     permission: Permission
     run: Callable[[ToolContext, Any], Awaitable[ToolOutcome]]
+    # JSON Schema shown to the model, when it does not come from `args`
+    # (tools from MCP servers bring their own).
+    parameters: dict[str, Any] | None = None
+    # Acts outside this app (an MCP server): a held call is not dry-run.
+    external: bool = False
+    # Where the tool comes from, for the status page ("Google", an MCP server).
+    origin: str | None = None
     spec: ToolSpec = field(init=False)
 
     def __post_init__(self) -> None:
+        schema = self.parameters if self.parameters is not None else self.args.model_json_schema()
         self.spec = ToolSpec(
             name=self.name,
             description=self.description,
-            parameters=simplify_schema(self.args.model_json_schema()),
+            parameters=simplify_schema(copy.deepcopy(schema)),
         )
 
 
@@ -831,6 +841,18 @@ class ToolRegistry:
     def default(cls, *, allow_writes: bool) -> "ToolRegistry":
         return cls([t for t in ALL_TOOLS if allow_writes or t.permission == Permission.read])
 
+    @classmethod
+    async def load(
+        cls, session: AsyncSession, settings: Settings, *, allow_writes: bool
+    ) -> "ToolRegistry":
+        """The built-in tools plus those of connected integrations (Gmail, and
+        the MCP tools the user switched on)."""
+        from app.integrations.tools import integration_tools
+
+        extra = await integration_tools(session, settings)
+        tools = [*ALL_TOOLS, *(t for t in extra if t.name not in {b.name for b in ALL_TOOLS})]
+        return cls([t for t in tools if allow_writes or t.permission == Permission.read])
+
     @property
     def specs(self) -> list[ToolSpec]:
         return [t.spec for t in self.tools.values()]
@@ -889,12 +911,17 @@ async def _hold(ctx: ToolContext, tool: Tool, args: ToolArgs) -> ToolOutcome:
     """Check a write by running it in a savepoint that is always rolled back,
     then store it as an approval. Mistakes surface now, so the model can fix
     them; the real change happens only when the user approves."""
-    try:
-        async with ctx.session.begin_nested():
-            raise _DryRun(await tool.run(ctx, args))
-    except _DryRun as dry:
-        checked = dry.outcome
-    summary = proposal(checked.summary)
+    if tool.external:
+        # Running it to check would already act on the outside world.
+        shown = to_text(args.model_dump(exclude_unset=True))
+        summary = f"Use {tool.origin or 'external'} tool '{tool.name}' with {shown[:300]}"
+    else:
+        try:
+            async with ctx.session.begin_nested():
+                raise _DryRun(await tool.run(ctx, args))
+        except _DryRun as dry:
+            checked = dry.outcome
+        summary = proposal(checked.summary)
     approval = Approval(
         tool=tool.name,
         arguments=json.loads(args.model_dump_json(exclude_unset=True)),

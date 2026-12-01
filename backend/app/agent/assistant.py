@@ -132,6 +132,13 @@ class Assistant:
         self.registry = ToolRegistry.default(allow_writes=settings.assistant_allow_writes)
         self.search = SearchEngine(provider, settings)
 
+    async def load_tools(self, session: AsyncSession) -> ToolRegistry:
+        """Built-in tools plus those of connected integrations, as of now."""
+        self.registry = await ToolRegistry.load(
+            session, self.settings, allow_writes=self.settings.assistant_allow_writes
+        )
+        return self.registry
+
     @property
     def model(self) -> str:
         model = self.settings.model_chat
@@ -185,6 +192,7 @@ class Assistant:
         model = self.model
         tz = get_zone(timezone or self.settings.default_timezone)
         mode, _ = await self.resolve_mode()  # fails fast if the model is unusable
+        await self.load_tools(session)
         conversation = await self._conversation(session, conversation_id, title or text)
         approval = self.settings.assistant_approval
         hold_writes = approval == "always" or (approval == "unattended" and unattended)

@@ -115,7 +115,44 @@ class Settings(BaseSettings):
     # How far ahead automatic reminders are planned.
     reminder_lookahead_hours: int = Field(default=48, ge=1, le=24 * 31)
 
-    @field_validator("model_chat", "model_extraction", "model_embedding", mode="before")
+    # --- Integrations (Phase 7) -------------------------------------------
+    # Passwords and tokens of integrations are encrypted with this key before
+    # they are stored. Any long random string; changing it makes stored
+    # credentials unreadable (connections must then be set up again).
+    integration_secret_key: str | None = None
+    # How often connected integrations are synced (minutes).
+    integration_sync_minutes: int = Field(default=15, ge=1, le=24 * 60)
+    integration_timeout_seconds: float = Field(default=30, gt=0, le=600)
+
+    # Google (Calendar and Gmail, read-only). Create an OAuth client of type
+    # "Web application" in Google Cloud and add the redirect URI below to it.
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    # Where Google sends the browser back after sign-in: the web UI's callback
+    # page. If the browser cannot reach it (e.g. a headless server), the page
+    # Google redirects to can be pasted into the app instead.
+    google_redirect_uri: str = "http://localhost:3000/integrations/google/callback"
+    # First calendar sync: events that ended up to this many days ago.
+    google_calendar_past_days: int = Field(default=90, ge=0, le=3650)
+    # First Gmail sync: emails from the last N days are matched to people.
+    google_gmail_import_days: int = Field(default=14, ge=0, le=365)
+    google_gmail_max_messages: int = Field(default=200, ge=1, le=2000)
+
+    # MCP servers started as a local command (stdio) run inside the backend
+    # container with its permissions. Off by default; HTTP servers always work.
+    mcp_allow_stdio: bool = False
+    # Characters of an MCP tool result passed back to the model.
+    mcp_max_result_chars: int = Field(default=8000, ge=500, le=200_000)
+
+    @field_validator(
+        "model_chat",
+        "model_extraction",
+        "model_embedding",
+        "integration_secret_key",
+        "google_client_id",
+        "google_client_secret",
+        mode="before",
+    )
     @classmethod
     def _blank_to_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

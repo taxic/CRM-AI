@@ -11,6 +11,7 @@ Model problems (Ollama down, model missing, timeout) are 503s with a code
 saying which, e.g. `model_not_installed`, and a message saying how to fix it.
 """
 
+import logging
 import uuid
 from typing import Annotated
 
@@ -32,6 +33,7 @@ from app.schemas.assistant import (
 )
 from app.schemas.common import Page
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/assistant", tags=["assistant"])
 
 
@@ -59,20 +61,35 @@ def _status(assistant: Assistant) -> AssistantStatus:
         allow_writes=settings.assistant_allow_writes,
         auto_memory=settings.assistant_auto_memory,
         tools=[
-            ToolInfo(name=t.name, description=t.description, permission=t.permission.value)
+            ToolInfo(
+                name=t.name,
+                description=t.description,
+                permission=t.permission.value,
+                origin=t.origin,
+            )
             for t in assistant.registry.tools.values()
         ],
     )
 
 
+async def _load_tools(session, assistant: Assistant) -> None:
+    # The status must work without a database too: fall back to built-in tools.
+    try:
+        await assistant.load_tools(session)
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not load integration tools", exc_info=True)
+
+
 @router.get("/status", response_model=AssistantStatus)
-async def assistant_status(assistant: AssistantDep) -> AssistantStatus:
+async def assistant_status(session: SessionDep, assistant: AssistantDep) -> AssistantStatus:
+    await _load_tools(session, assistant)
     return _status(assistant)
 
 
 @router.post("/capabilities/test", response_model=AssistantStatus)
-async def test_capabilities(assistant: AssistantDep) -> AssistantStatus:
+async def test_capabilities(session: SessionDep, assistant: AssistantDep) -> AssistantStatus:
     await assistant.test_capabilities()
+    await _load_tools(session, assistant)
     return _status(assistant)
 
 

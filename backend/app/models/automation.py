@@ -173,6 +173,7 @@ class JobRun(IdMixin, Base):
 
     job: Mapped[str] = mapped_column(String(100), index=True)
     automation_id: Mapped[uuid.UUID | None] = _fk("automations")
+    integration_id: Mapped[uuid.UUID | None] = _fk("integrations")
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, server_default=func.now(), index=True
     )
