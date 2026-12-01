@@ -82,6 +82,39 @@ class Settings(BaseSettings):
     # not send one (the web UI sends the browser's).
     default_timezone: str = "UTC"
 
+    # --- Automation (Phase 6) --------------------------------------------
+    # Who must approve assistant writes before they happen:
+    #   unattended  only runs nobody is watching (scheduled automations)
+    #   always      every write, in chat too
+    #   never       nothing waits; every write runs and is audited
+    assistant_approval: Literal["unattended", "always", "never"] = "unattended"
+    # The background worker normally runs as its own container (`worker` in
+    # docker-compose). True runs it inside the API process instead, which is
+    # handy for `uvicorn --reload` development. A database lock makes sure only
+    # one worker is active, so turning this on next to the container is safe.
+    worker_in_api: bool = False
+    # How often reminders and automations are checked.
+    worker_tick_seconds: int = Field(default=30, ge=5, le=3600)
+    # Background search indexing; 0 turns it off (search still indexes on the way).
+    indexer_interval_minutes: int = Field(default=5, ge=0, le=1440)
+    indexer_max_records: int = Field(default=500, ge=1, le=100_000)
+    # A failed job is retried this many times in total, waiting
+    # job_retry_base_seconds, then 3x, 9x... between attempts.
+    job_max_attempts: int = Field(default=3, ge=1, le=10)
+    job_retry_base_seconds: float = Field(default=30, ge=0, le=3600)
+    # The job run history is pruned after this many days.
+    job_history_days: int = Field(default=30, ge=1, le=3650)
+
+    # Automatic reminders for tasks with a due time and for events.
+    reminders_auto: bool = True
+    reminder_task_minutes_before: int = Field(default=60, ge=0, le=10_080)
+    reminder_event_minutes_before: int = Field(default=15, ge=0, le=10_080)
+    # Tasks due on a date (no time) and all-day events are reminded at this
+    # local time on the day instead.
+    reminder_all_day_time: str = "08:00"
+    # How far ahead automatic reminders are planned.
+    reminder_lookahead_hours: int = Field(default=48, ge=1, le=24 * 31)
+
     @field_validator("model_chat", "model_extraction", "model_embedding", mode="before")
     @classmethod
     def _blank_to_none(cls, value: object) -> object:
@@ -99,6 +132,16 @@ class Settings(BaseSettings):
         except (KeyError, ValueError) as exc:
             raise ValueError(f"Unknown time zone: {value}") from exc
         return value
+
+    @field_validator("reminder_all_day_time")
+    @classmethod
+    def _valid_time_of_day(cls, value: str) -> str:
+        from datetime import time
+
+        try:
+            return time.fromisoformat(value.strip()).strftime("%H:%M")
+        except ValueError as exc:
+            raise ValueError(f"Expected a time like 08:00, got {value!r}") from exc
 
     @field_validator("ollama_base_url")
     @classmethod

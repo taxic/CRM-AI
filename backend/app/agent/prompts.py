@@ -16,7 +16,7 @@ Rules:
 """
 
 TOOLS = """
-You can use tools to look things up and to create or update tasks.
+You can use tools to look things up, to create or update tasks, and to set reminders.
 - Before changing a task, find its id: it may be in the context, otherwise use search_tasks.
 - After a tool succeeds, tell the user briefly what you did.
 - If a tool returns an error, fix the arguments and try again, or explain the problem.
@@ -67,6 +67,18 @@ MEMORY_READ = """
 Follow the user's instructions and preferences listed under "Things you remember".
 """
 
+APPROVAL = """
+Approval: changes you make (creating or updating tasks, memories, reminders) are not
+applied right away. Each one is queued for the user's approval and the tool says
+"waiting_for_approval". Tell the user what you proposed and that it waits for approval;
+never claim it is done.
+"""
+
+UNATTENDED = """
+This is a scheduled run: the user is not watching and will read your answer later in
+their inbox. Do not ask questions; do what the instruction says and report briefly.
+"""
+
 CONTEXT = """
 Current context:
 {snapshot}
@@ -89,6 +101,8 @@ def system_prompt(
     writes: bool,
     auto_memory: bool = True,
     memory: str = "",
+    approval: bool = False,
+    unattended: bool = False,
 ) -> str:
     parts = [BASE]
     can_remember = any(t.name == "remember" for t in specs)
@@ -101,8 +115,12 @@ def system_prompt(
             parts.append(MEMORY_AUTO if auto_memory else MEMORY_ASK)
         else:
             parts.append(MEMORY_READ)
+        if writes and approval:
+            parts.append(APPROVAL)
         if mode == "json":
             parts.append(JSON_PROTOCOL.format(catalog=tool_catalog(specs)))
+    if unattended:
+        parts.append(UNATTENDED)
     parts.append(CONTEXT.format(snapshot=snapshot + ("\n\n" + memory if memory else "")))
     return "\n".join(p.strip("\n") + "\n" for p in parts)
 

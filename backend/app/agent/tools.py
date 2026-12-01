@@ -11,7 +11,9 @@ Each tool is a small, typed wrapper around the service layer:
 Permission tiers:
 
     read       runs automatically
-    write      runs automatically and is audited; disabled entirely with
+    write      runs automatically and is audited, or is held for the user's
+               approval (ASSISTANT_APPROVAL: always, or unattended runs such as
+               scheduled automations); disabled entirely with
                ASSISTANT_ALLOW_WRITES=false
     (absent)   anything not registered here, such as deleting records or
                memories, or editing people and events, is simply not
@@ -36,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.llm.base import ToolSpec
-from app.models import Memory, Task
+from app.models import Approval, Event, Memory, Reminder, Task
 from app.models.enums import (
     Actor,
     CommitmentDirection,
@@ -44,16 +46,21 @@ from app.models.enums import (
     EntityType,
     MemoryKind,
     MemoryStatus,
+    NotificationKind,
     Priority,
+    ReminderStatus,
     SourceKind,
     TaskStatus,
 )
 from app.schemas import entities as s
+from app.schemas.automation import ReminderCreate
 from app.schemas.calendar import CalendarQuery
 from app.schemas.memory import MemoryCreate, MemoryUpdate
 from app.schemas.provenance import SourceCreate
 from app.services import calendar as calendar_service
 from app.services import entities as svc
+from app.services import reminders as reminder_service
+from app.services.notifications import notify
 from app.services.provenance import create_source
 from app.services.search import SearchEngine
 
@@ -81,6 +88,9 @@ class ToolContext:
     conversation_title: str | None = None
     message_id: uuid.UUID | None = None
     message_text: str | None = None
+    # Writes are checked and then held as approvals instead of being applied.
+    hold_writes: bool = False
+    automation_id: uuid.UUID | None = None
 
 
 @dataclass
@@ -91,6 +101,8 @@ class ToolOutcome:
     summary: str
     entity_type: EntityType | None = None
     entity_id: uuid.UUID | None = None
+    # Set when the change was held for approval instead of being made.
+    approval_id: uuid.UUID | None = None
 
 
 class ToolError(Exception):
@@ -658,6 +670,79 @@ def _first_error(exc: ValidationError) -> str:
     return f"{loc}: {msg}" if loc else msg
 
 
+class CreateReminderArgs(ToolArgs):
+    when: str = Field(description="YYYY-MM-DDTHH:MM in the user's time zone")
+    title: str | None = Field(
+        default=None, description="What to remind about; defaults to the task's or event's title"
+    )
+    task_id: str | None = Field(default=None, description="Id of a task it is about")
+    event_id: str | None = Field(default=None, description="Id of an event it is about")
+    note: str | None = None
+
+
+async def create_reminder(ctx: ToolContext, a: CreateReminderArgs) -> ToolOutcome:
+    entity_type = entity_id = None
+    if a.task_id and not _is_none(a.task_id):
+        entity_type, entity_id = "task", await resolve_task_id(ctx.session, a.task_id)
+    elif a.event_id and not _is_none(a.event_id):
+        entity_type = "event"
+        entity_id = await resolve_id(
+            ctx.session, Event, a.event_id, noun="event", hint="get_calendar"
+        )
+    try:
+        when = parse_when(a.when, ctx.tz)
+        data = ReminderCreate(
+            remind_at=when,
+            title=a.title or None,
+            note=a.note or None,
+            entity_type=entity_type,
+            entity_id=entity_id,
+        )
+    except ValidationError as exc:
+        raise ToolError(_first_error(exc)) from exc
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    if when <= ctx.now:
+        raise ToolError(f"{local(when, ctx.tz)} is in the past; pick a future time")
+    reminder = await reminder_service.create(ctx.session, data, ACTOR)
+    return ToolOutcome(
+        data={"reminder": reminder_view(reminder, ctx.tz)},
+        summary=f"Scheduled reminder '{reminder.title}' for {local(reminder.remind_at, ctx.tz)}",
+        entity_type=reminder.entity_type,
+        entity_id=reminder.entity_id,
+    )
+
+
+def reminder_view(r: Reminder, tz: ZoneInfo) -> dict[str, Any]:
+    return {
+        "id": str(r.id),
+        "title": r.title,
+        "when": local(r.remind_at, tz),
+        "about": f"{r.entity_type.value}:{r.entity_id}" if r.entity_type else None,
+        "automatic": r.source.value == "auto",
+        "note": r.note,
+    }
+
+
+class ListRemindersArgs(ToolArgs):
+    limit: int = Field(default=10, ge=1, le=MAX_RESULTS)
+
+
+async def list_reminders(ctx: ToolContext, a: ListRemindersArgs) -> ToolOutcome:
+    rows = list(
+        await ctx.session.scalars(
+            select(Reminder)
+            .where(Reminder.status == ReminderStatus.scheduled, Reminder.remind_at >= ctx.now)
+            .order_by(Reminder.remind_at, Reminder.id)
+            .limit(a.limit)
+        )
+    )
+    return ToolOutcome(
+        data={"reminders": [reminder_view(r, ctx.tz) for r in rows]},
+        summary=f"Listed {len(rows)} upcoming reminder{'s' if len(rows) != 1 else ''}",
+    )
+
+
 # --- registry -----------------------------------------------------------------
 
 ALL_TOOLS: list[Tool] = [
@@ -720,6 +805,21 @@ ALL_TOOLS: list[Tool] = [
         Permission.write,
         update_memory,
     ),
+    Tool(
+        "list_reminders",
+        "List upcoming reminders (automatic ones for due tasks and events, and custom ones).",
+        ListRemindersArgs,
+        Permission.read,
+        list_reminders,
+    ),
+    Tool(
+        "create_reminder",
+        "Remind the user at a specific time, optionally about a task or event. Tasks with a "
+        "due time and events already get automatic reminders.",
+        CreateReminderArgs,
+        Permission.write,
+        create_reminder,
+    ),
 ]
 
 
@@ -751,6 +851,8 @@ class ToolRegistry:
         except ValidationError as exc:
             return False, _failure(tool, _first_error(exc))
         try:
+            if tool.permission == Permission.write and ctx.hold_writes:
+                return True, await _hold(ctx, tool, args)
             async with ctx.session.begin_nested():
                 outcome = await tool.run(ctx, args)
         except ToolError as exc:
@@ -761,6 +863,66 @@ class ToolRegistry:
             logger.exception("Tool %s failed", name)
             return False, _failure(tool, "internal error while running the tool")
         return True, outcome
+
+
+class _DryRun(Exception):
+    def __init__(self, outcome: ToolOutcome):
+        self.outcome = outcome
+
+
+# Past tense (what a tool reports) -> what is proposed.
+PROPOSAL_VERBS = {
+    "Created": "Create",
+    "Updated": "Update",
+    "Remembered:": "Remember:",
+    "Forgot:": "Forget:",
+    "Scheduled": "Schedule",
+}
+
+
+def proposal(summary: str) -> str:
+    first, _, rest = summary.partition(" ")
+    return f"{PROPOSAL_VERBS.get(first, first)} {rest}".strip()
+
+
+async def _hold(ctx: ToolContext, tool: Tool, args: ToolArgs) -> ToolOutcome:
+    """Check a write by running it in a savepoint that is always rolled back,
+    then store it as an approval. Mistakes surface now, so the model can fix
+    them; the real change happens only when the user approves."""
+    try:
+        async with ctx.session.begin_nested():
+            raise _DryRun(await tool.run(ctx, args))
+    except _DryRun as dry:
+        checked = dry.outcome
+    summary = proposal(checked.summary)
+    approval = Approval(
+        tool=tool.name,
+        arguments=json.loads(args.model_dump_json(exclude_unset=True)),
+        summary=summary,
+        timezone=ctx.tz.key,
+        automation_id=ctx.automation_id,
+        conversation_id=ctx.conversation_id,
+    )
+    ctx.session.add(approval)
+    await ctx.session.flush()
+    notify(
+        ctx.session,
+        kind=NotificationKind.approval,
+        title=f"Approve? {summary}",
+        approval_id=approval.id,
+        automation_id=ctx.automation_id,
+        conversation_id=ctx.conversation_id,
+    )
+    return ToolOutcome(
+        data={
+            "status": "waiting_for_approval",
+            "approval_id": str(approval.id),
+            "proposed": summary,
+            "note": "Nothing has changed yet. The user will approve or reject this.",
+        },
+        summary=f"Waiting for approval: {summary}",
+        approval_id=approval.id,
+    )
 
 
 def _failure(tool: Tool, message: str) -> ToolOutcome:

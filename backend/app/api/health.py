@@ -22,6 +22,7 @@ from app.core.config import Settings
 from app.db.session import Database
 from app.llm.base import ModelProvider
 from app.llm.service import ModelRuntimeStatus, get_runtime_status
+from app.schemas.automation import WorkerStatus
 
 router = APIRouter(prefix="/api", tags=["health"])
 
@@ -47,6 +48,9 @@ class SystemStatus(BaseModel):
     api: Liveness
     database: DatabaseStatus
     models: ModelRuntimeStatus
+    # Background worker (reminders, automations). Shown, but not part of the
+    # overall status: the API and the assistant work without it.
+    worker: WorkerStatus | None = None
 
 
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
@@ -96,4 +100,28 @@ async def system_status(db: DbDep, provider: ProviderDep, settings: SettingsDep)
         overall = "degraded"
     else:
         overall = "ok"
-    return SystemStatus(status=overall, api=_liveness(settings), database=database, models=models)
+    return SystemStatus(
+        status=overall,
+        api=_liveness(settings),
+        database=database,
+        models=models,
+        worker=await _worker(db, settings, database.status == "ok"),
+    )
+
+
+async def _worker(db: Database, settings: Settings, db_ok: bool) -> WorkerStatus:
+    from app.api.automation import worker_status
+
+    unknown = WorkerStatus(
+        status="unknown",
+        in_api=settings.worker_in_api,
+        tick_seconds=settings.worker_tick_seconds,
+        detail="Cannot read the worker status while the database is unavailable.",
+    )
+    if not db_ok:
+        return unknown
+    try:
+        async with db.sessionmaker() as session:
+            return await worker_status(session, settings, datetime.now(UTC))
+    except Exception:  # noqa: BLE001 - status checks never raise (e.g. not migrated yet)
+        return unknown

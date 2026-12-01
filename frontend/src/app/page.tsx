@@ -24,7 +24,7 @@ export default async function StatusPage() {
     );
   }
 
-  const { api, database, models } = result.data;
+  const { api, database, models, worker } = result.data;
 
   return (
     <>
@@ -88,6 +88,26 @@ export default async function StatusPage() {
           </dl>
           {models.provider.error ? <p className="error">{models.provider.error}</p> : null}
         </section>
+
+        {worker ? (
+          <section className="card" data-testid="worker-card">
+            <div className="card-head">
+              <h2>Worker</h2>
+              <StatusBadge status={worker.status} />
+            </div>
+            {worker.status === "ok" || worker.status === "stale" ? (
+              <dl>
+                <dt>Running on</dt>
+                <dd>{worker.in_api ? `${worker.host} (inside the API)` : worker.host}</dd>
+                <dt>Last seen</dt>
+                <dd>{worker.last_seen_at ? new Date(worker.last_seen_at).toLocaleString() : "never"}</dd>
+                <dt>Jobs</dt>
+                <dd className="small">{worker.jobs.join(", ")}</dd>
+              </dl>
+            ) : null}
+            {worker.detail ? <p className={worker.status === "ok" ? "muted" : "error"}>{worker.detail}</p> : null}
+          </section>
+        ) : null}
       </div>
 
       <section className="card">
@@ -161,7 +181,7 @@ function PageHeader({ status }: { status: string }) {
     <div className="page-head">
       <div>
         <h1>System status</h1>
-        <p className="muted">Foundation health: API, database and local model runtime.</p>
+        <p className="muted">Health of the API, database, local model runtime and background worker.</p>
       </div>
       <div className="page-actions">
         <StatusBadge status={status} />

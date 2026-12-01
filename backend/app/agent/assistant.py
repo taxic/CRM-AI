@@ -12,8 +12,10 @@ Flow for one user message:
 4. Save the whole exchange (user message, tool calls, tool results, answer) to
    the conversation, in the caller's transaction.
 
-The loop is deliberately plain Python. LangGraph is planned for Phase 6, where
-approvals, checkpoints and background runs make a graph runtime worth it.
+The loop is deliberately plain Python. Approvals (Phase 6) are stored as
+pending actions rather than graph interrupts: a held write is checked, saved
+as an Approval, and carried out later by app/agent/approvals.py when the user
+approves it. A graph runtime (LangGraph) is left for multi-step workflows.
 """
 
 import json
@@ -60,6 +62,8 @@ class AgentAction(BaseModel):
     summary: str
     entity_type: EntityType | None = None
     entity_id: uuid.UUID | None = None
+    # Held for the user's approval instead of being carried out.
+    approval_id: uuid.UUID | None = None
 
 
 class RecalledItem(BaseModel):
@@ -168,11 +172,22 @@ class Assistant:
         *,
         conversation_id: uuid.UUID | None = None,
         timezone: str | None = None,
+        unattended: bool = False,
+        automation_id: uuid.UUID | None = None,
+        title: str | None = None,
     ) -> AgentReply:
+        """Answer one message.
+
+        `unattended` marks runs nobody is watching (scheduled automations):
+        with ASSISTANT_APPROVAL=unattended (the default) their writes are held
+        for approval. With `always` every write is held, with `never` none.
+        """
         model = self.model
         tz = get_zone(timezone or self.settings.default_timezone)
         mode, _ = await self.resolve_mode()  # fails fast if the model is unusable
-        conversation = await self._conversation(session, conversation_id, text)
+        conversation = await self._conversation(session, conversation_id, title or text)
+        approval = self.settings.assistant_approval
+        hold_writes = approval == "always" or (approval == "unattended" and unattended)
         history = await self._history(session, conversation.id)
 
         now = self.clock()
@@ -195,6 +210,8 @@ class Assistant:
             conversation_title=conversation.title,
             message_id=user_turn.id,
             message_text=text,
+            hold_writes=hold_writes,
+            automation_id=automation_id,
         )
 
         new_turns: list[Turn] = [user_turn]
@@ -212,6 +229,8 @@ class Assistant:
                 writes=self.settings.assistant_allow_writes,
                 auto_memory=self.settings.assistant_auto_memory,
                 memory=memory.text,
+                approval=hold_writes,
+                unattended=unattended,
             )
             messages = [ChatMessage(role="system", content=system)] + render(
                 history + new_turns, mode
@@ -438,6 +457,7 @@ def _action(call: ToolCall, ok: bool, outcome: ToolOutcome) -> AgentAction:
         summary=outcome.summary,
         entity_type=outcome.entity_type,
         entity_id=outcome.entity_id,
+        approval_id=outcome.approval_id,
     )
 
 

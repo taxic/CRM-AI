@@ -99,7 +99,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
                         const href = actionHref(a);
                         return (
                           <li key={i} className={a.ok ? "action" : "action action-failed"}>
-                            <span aria-hidden="true">{a.ok ? "✓" : "✕"}</span>{" "}
+                            <span aria-hidden="true">{a.approval_id ? "⏳" : a.ok ? "✓" : "✕"}</span>{" "}
                             {href ? <Link href={href}>{a.summary}</Link> : a.summary}
                           </li>
                         );

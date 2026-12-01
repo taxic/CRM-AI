@@ -9,9 +9,9 @@ the previous one is complete and verified.
 | 2. Core data model | People, tasks, projects, events, commitments, interactions, relationships; timestamps, status and provenance | **Done** |
 | 3. Calendar and tasks | Create, view, update and complete tasks and events | **Done** |
 | 4. AI foundation | One agent on Ollama: understand requests, retrieve context, create/update tasks through validated operations; capability tests before relying on tool calling | **Done** |
-| 5. Memory and context | Contextual retrieval (pgvector), structured memory, provenance | **Done** (pending review) |
-| 6. Automation | Background execution, scheduling, triggers, retries, reminders (APScheduler first) | Next |
-| 7. Integrations | MCP client support and integration management; one integration first | |
+| 5. Memory and context | Contextual retrieval (pgvector), structured memory, provenance | **Done** |
+| 6. Automation | Background execution, scheduling, triggers, retries, reminders (APScheduler first) | **Done** (pending review) |
+| 7. Integrations | MCP client support and integration management; one integration first | Next |
 | 8. Intelligence | Prioritisation, briefings, relationship intelligence, follow-ups | |
 
 ## Phase 1 known gaps
@@ -80,3 +80,25 @@ the previous one is complete and verified.
   (`update_memory`) or by hand.
 * Memories can be linked to a person or project through the API, but the UI
   does not set those links yet (people and projects still have no screens).
+
+## Phase 6 known gaps
+
+* Verified with a simulated chat and embedding model (unit tests against real
+  PostgreSQL, and a browser run with the worker as its own process). The first
+  real check of an assistant automation is on the user's server.
+* Notifications are in-app only (the Inbox). Email, push or chat delivery
+  comes with integrations (Phase 7).
+* Automatic reminder offsets are global settings; there is no per-task or
+  per-event offset, but any automatic reminder can be cancelled and custom
+  ones added.
+* Automations are time-based (daily at a time, or every N minutes). Triggers
+  on events ("when a task becomes overdue", "when an email arrives") are not
+  in yet; overdue/due-soon checks can be expressed as a scheduled prompt.
+* A missed daily run (worker stopped) runs once when the worker comes back,
+  not once per missed day. Reminders more than 10 minutes late are dropped.
+* Approvals cover single actions. An approved action runs exactly as proposed;
+  the assistant is not resumed afterwards (no multi-step plans; LangGraph is
+  deferred to Phase 8).
+* The worker is a single active process with a standby takeover (Postgres
+  advisory lock), not a distributed queue; Redis/Celery is not needed at this
+  scale.

@@ -39,6 +39,8 @@ export interface AgentAction {
   summary: string;
   entity_type: string | null;
   entity_id: string | null;
+  /** Set when the change was held for approval instead of being made. */
+  approval_id?: string | null;
 }
 
 export interface RecalledItem {
@@ -134,6 +136,7 @@ function asAction(raw: Record<string, unknown> | undefined, toolName: string | n
     summary: String(raw?.summary ?? toolName ?? ""),
     entity_type: (raw?.entity_type as string | null) ?? null,
     entity_id: (raw?.entity_id as string | null) ?? null,
+    approval_id: (raw?.approval_id as string | null) ?? null,
   };
 }
 
@@ -167,5 +170,6 @@ export function chatEntries(messages: StoredMessage[]): ChatEntry[] {
 
 /** Where an action's record can be opened in the UI, if anywhere. */
 export function actionHref(action: AgentAction): string | null {
+  if (action.approval_id) return "/inbox";
   return recordHref(action.entity_type, action.entity_id);
 }

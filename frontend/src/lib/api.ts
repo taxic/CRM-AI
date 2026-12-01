@@ -63,6 +63,16 @@ export interface SystemStatus {
     installed_models: ModelInfo[];
     roles: RoleStatus[];
   };
+  /** Background worker (reminders, automations); absent on older backends. */
+  worker?: {
+    status: "ok" | "stale" | "not_running" | "unknown";
+    host: string | null;
+    last_seen_at: string | null;
+    in_api: boolean;
+    tick_seconds: number;
+    jobs: string[];
+    detail: string | null;
+  } | null;
 }
 
 export type StatusResult =

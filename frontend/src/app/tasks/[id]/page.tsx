@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { deleteTask } from "@/app/tasks/actions";
 import { DeleteButton } from "@/components/DeleteButton";
+import { Reminders } from "@/components/Reminders";
 import { EditTaskForm } from "@/components/TaskForms";
 import { getTask, listProjects } from "@/lib/backend";
 import { safeReturnPath } from "@/lib/forms";
@@ -65,6 +66,12 @@ export default async function TaskPage({
           returnTo={returnTo}
         />
       </section>
+      <Reminders
+        entityType="task"
+        entityId={task.id}
+        tz={tz}
+        hint="Open tasks with a due time get an automatic reminder (an hour before by default; tasks due on a date, in the morning). Add your own below."
+      />
       <DeleteButton
         action={deleteTask}
         id={task.id}
