@@ -29,6 +29,8 @@ class ToolInfo(BaseModel):
     name: str
     description: str
     permission: Literal["read", "write"]
+    # Integration the tool comes from (Gmail, an MCP server); null = built in.
+    origin: str | None = None
 
 
 class AssistantStatus(BaseModel):

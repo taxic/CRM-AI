@@ -71,6 +71,11 @@ backend/app/
   api/automation.py    /api/reminders, /notifications, /automations, /approvals, /worker
   worker/service.py    the worker: advisory lock, APScheduler, retries, heartbeat
   worker/jobs.py       the jobs themselves
+  integrations/        Phase 7: secrets.py (encryption), google.py (OAuth + API calls),
+                       google_sync.py (calendar/mail import), mcp.py (MCP client),
+                       tools.py (Gmail and MCP tools for the assistant)
+  services/integrations.py   adding, signing in, choosing what to import
+  api/integrations.py  /api/integrations
 backend/alembic/   migrations: 0001_baseline (empty), 0002_core_data_model,
                    0003_event_tz_recurrence, 0004_assistant_conversations,
                    0005_memory_and_embeddings, 0006_automation
@@ -422,6 +427,42 @@ meanwhile (deleted, say) the approval is marked `failed` with the reason.
 an optional `snoozed_until`: a snoozed item is hidden until then and comes
 back unread, with no job needed.
 
+## Integrations (Phase 7)
+
+An `integrations` row is one connection: a Google account or an MCP server.
+Safe settings are in `config` (chosen calendars, MCP tool switches), sync
+bookmarks in `state` (Calendar sync tokens, time of the last mail import), and
+credentials in `secret`, a Fernet token keyed from `INTEGRATION_SECRET_KEY`.
+Credentials are decrypted only in the backend/worker at the moment of use and
+never appear in API responses, the activity log or the model's context.
+
+**Google sign-in** is OAuth 2.0 with PKCE and `access_type=offline`. The
+backend builds the consent URL and keeps the PKCE verifier (encrypted) and the
+`state` on the pending row. Google redirects to the frontend route
+`/integrations/google/callback`, which hands code + state to
+`POST /api/integrations/google/callback`; the backend exchanges them, so tokens
+never reach the browser. The same endpoint accepts the whole redirected URL
+pasted by the user, for browsers that cannot load the callback. Access tokens
+are refreshed with the refresh token; when Google refuses it the connection
+becomes `needs_auth`, stops syncing and posts an Inbox item.
+
+**Sync** is a worker job (`integrations`, every tick) that picks connections
+whose `next_sync_at` has passed, one transaction each; failures are retried
+with the usual backoff and recorded in `job_runs` (with `integration_id`).
+Calendar uses Google's incremental sync tokens (410 Gone restarts a full
+sync). Each imported record points at a `sources` row (`google:<calendar>:<event>`
+or `gmail:<message>`) whose metadata names the integration; that is how
+updates and deletions find their copy and how a connection's imports are
+counted or removed. Imports are written through the normal services as
+`Actor.integration`, so they are validated and audited like anything else.
+
+**Assistant tools** are no longer a fixed list: `ToolRegistry.load()` adds,
+per message, Gmail's `search_email`/`read_email` and every MCP tool the user
+switched on (`mcp_<server>_<tool>`, with the server's own JSON Schema). MCP
+tools are `external`: when held for approval they are not dry-run (that would
+already act), and approving runs them through the same registry. Results from
+mail and MCP are capped and labelled as untrusted information.
+
 ## Key decisions
 
 1. **Small internal provider interface instead of LiteLLM (for now).** Only
@@ -487,7 +528,7 @@ back unread, with no job needed.
 * Authentication. The stack binds to localhost only. Auth is required before
   exposing it on a network.
 * Streaming assistant replies.
-* Notifications outside the app (email, push) and external calendar sync (Phase 7).
+* Notifications outside the app (email, push), and writing back to Google Calendar.
 * Editing a single occurrence of a repeating event.
 * Event-based triggers for automations; see the Phase 6 known gaps in the roadmap.
 

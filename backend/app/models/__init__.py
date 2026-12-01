@@ -20,6 +20,7 @@ from app.models.entities import (
     Task,
 )
 from app.models.enums import EntityType
+from app.models.integrations import Integration
 from app.models.memory import Embedding, Memory
 from app.models.provenance import Activity, EntityLink, Source
 
@@ -45,6 +46,7 @@ __all__ = [
     "EntityLink",
     "Event",
     "EventAttendee",
+    "Integration",
     "Interaction",
     "JobRun",
     "InteractionParticipant",

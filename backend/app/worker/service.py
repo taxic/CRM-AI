@@ -54,6 +54,7 @@ def job_intervals(settings: Settings) -> list[tuple[str, timedelta]]:
     out = [
         ("reminders", tick),
         ("automations", tick),
+        ("integrations", tick),
         ("housekeeping", timedelta(hours=6)),
     ]
     if settings.indexer_interval_minutes > 0:
@@ -92,6 +93,7 @@ class Worker:
         jobs = {
             "reminders": self.jobs.reminders,
             "automations": self.jobs.automations,
+            "integrations": self.jobs.integrations,
             "housekeeping": self.jobs.housekeeping,
             "search-index": self.jobs.index,
         }

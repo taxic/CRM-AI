@@ -10,6 +10,7 @@ const LINKS = [
   { href: "/assistant", label: "Assistant" },
   { href: "/memory", label: "Memory" },
   { href: "/automations", label: "Automations" },
+  { href: "/integrations", label: "Integrations" },
   { href: "/", label: "System status" },
 ];
 

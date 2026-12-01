@@ -280,6 +280,7 @@ async def approve(session: SessionDep, request: Request, approval_id: uuid.UUID)
         approval_id,
         search=SearchEngine(state.model_provider, state.settings),
         now=now(),
+        settings=state.settings,
     )
     await session.commit()
     return approval

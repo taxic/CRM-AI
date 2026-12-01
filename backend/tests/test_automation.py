@@ -654,6 +654,7 @@ def test_worker_runs_jobs_and_reports_heartbeat(env):
     assert status["status"] == "ok" and status["jobs"] == [
         "reminders",
         "automations",
+        "integrations",
         "housekeeping",
         "search-index",
     ]

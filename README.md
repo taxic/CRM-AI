@@ -246,6 +246,99 @@ curl -s -X POST $API/automations -H 'content-type: application/json' -d '{
 For `uvicorn --reload` development without the container, set
 `WORKER_IN_API=true`; a database lock keeps it to one active worker either way.
 
+## Integrations
+
+Connections to outside services live on **Integrations**
+(http://localhost:3000/integrations). Two kinds exist so far: **Google**
+(Calendar and Gmail, read-only) and **MCP servers** (extra tools for the
+assistant). The worker syncs Google every 15 minutes (`INTEGRATION_SYNC_MINUTES`).
+
+**First, a secret key.** Passwords and tokens are stored encrypted with
+`INTEGRATION_SECRET_KEY`. Put any long random string in `.env`, for example the
+output of this (PowerShell or any shell):
+
+```bash
+docker compose run --rm --no-deps backend python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Keep it: if it changes, stored connections must be set up again.
+
+### Connecting Google
+
+Google only lets an app read your calendar and mail once you register it, so
+you create your own (free) OAuth client once:
+
+1. Go to https://console.cloud.google.com/, create a project (e.g. "opsys").
+2. **APIs & Services → Library**: enable **Google Calendar API** and **Gmail API**.
+3. **APIs & Services → OAuth consent screen** (Google Auth Platform): user type
+   **External**, fill in the app name and your email. Under **Audience → Test
+   users**, add your own Google address.
+4. **Data access → Add scopes**: `.../auth/calendar.readonly` and
+   `.../auth/gmail.readonly` (plus `openid` and `email`, usually listed already).
+5. **Clients → Create client**: type **Web application**. Under **Authorised
+   redirect URIs** add exactly:
+   `http://localhost:3000/integrations/google/callback`
+6. Copy the client ID and secret into `.env`:
+
+   ```bash
+   INTEGRATION_SECRET_KEY=<the random string from above>
+   GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=GOCSPX-...
+   ```
+
+7. `docker compose up -d --build`, open **Integrations**, tick Calendar and/or
+   Gmail and press **Sign in with Google**. Google warns the app is unverified
+   (it is your own): **Continue**, and tick both permissions.
+
+You land on the connection's page; the first sync runs within a minute. Choose
+which calendars to import there (the main one is ticked to start with).
+
+* **On a headless server**, or wherever the browser cannot load
+  `localhost:3000` after Google's sign-in: the browser shows an error page,
+  but its address bar holds what the app needs. Copy the whole address, go back
+  to Integrations and paste it into **Address Google sent you to**. If you reach
+  the app under another address (e.g. `http://myserver:3000`), you can instead
+  set `GOOGLE_REDIRECT_URI` to that callback and register it in Google too
+  (Google allows plain `http` only for `localhost`).
+* **"Testing" apps** get sign-ins that expire after 7 days. The connection then
+  shows **Sign in again** and the Inbox tells you. Publishing the app (OAuth
+  consent screen → **Publish app**) avoids that for personal use.
+
+What it does: events from the ticked calendars are copied into the app's
+calendar (with reminders, and visible to the assistant) and kept in step with
+Google. They are a mirror: change them in Google. Emails from or to people who
+are already in the app (matched by email address) are recorded as their
+interactions; nobody is created from email. With Gmail on, the assistant gets
+`search_email` and `read_email` and can answer "what did Ana say about the
+invoice?". Nothing is ever sent, changed or deleted in Google.
+
+### Adding an MCP server
+
+[MCP](https://modelcontextprotocol.io) servers offer tools (home automation,
+files, other apps). Add one with its HTTP address, for example
+`http://host.docker.internal:8808/mcp` for a server running on the same
+computer (from inside Docker, `localhost` is the container itself), plus any
+header it needs such as `Authorization: Bearer ...` (stored encrypted).
+
+The app lists the server's tools, all switched **off**. Tick the ones the
+assistant may use and mark each **Reads** (runs right away) or **Changes**
+(follows `ASSISTANT_APPROVAL`; a held change waits in the Inbox and is not run
+until you approve it). They appear to the assistant as `mcp_<server>_<tool>`.
+Small local models do best with a handful of tools, so switch on only what you
+need.
+
+Servers started as a command (stdio) run inside the backend container with its
+permissions, so they are off unless `MCP_ALLOW_STDIO=true`. The image has
+Python but not Node.js, so `npx`-based servers need an HTTP wrapper or a custom
+image.
+
+```bash
+curl -s $API/integrations                       # connections (never credentials)
+curl -s -X POST $API/integrations/mcp -H 'content-type: application/json' \
+  -d '{"name": "Homelab", "url": "http://host.docker.internal:8808/mcp"}'
+curl -s $API/assistant/status                   # every tool the assistant has, with origin
+```
+
 ## Using the data API
 
 Interactive docs for every endpoint are at http://localhost:8000/docs. A quick
@@ -295,6 +388,13 @@ the full list with comments. The important ones:
 | `SEARCH_SYNC_LIMIT` | `64` | Records embedded before each search (the rest wait for later searches or a reindex) |
 | `SEARCH_EMBED_BATCH` | `32` | Texts per embedding request |
 | `SEARCH_MIN_SIMILARITY` | `0.35` | Meaning matches below this are dropped; lower it if related records are missed |
+| `INTEGRATION_SECRET_KEY` | unset | Encrypts integration credentials; required for Google and MCP headers |
+| `INTEGRATION_SYNC_MINUTES` | `15` | How often Google is synced |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | unset | Your Google OAuth client (see "Connecting Google") |
+| `GOOGLE_REDIRECT_URI` | `http://localhost:3000/integrations/google/callback` | Must match the client's redirect URI |
+| `GOOGLE_CALENDAR_PAST_DAYS` | `90` | First sync: how far back events are imported |
+| `GOOGLE_GMAIL_IMPORT_DAYS` | `14` | First sync: how far back emails are matched to people |
+| `MCP_ALLOW_STDIO` | `false` | Allow MCP servers started as a command inside the backend |
 | `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `text` | `json` for structured logs |
 | `DEFAULT_TIMEZONE` | `UTC` | Time zone the UI uses until it detects your browser's, and the assistant's fallback |
 
@@ -349,6 +449,12 @@ make restore FILE=backups/opsys-<timestamp>.dump   # replaces all current data
   network until authentication is added (planned).
 * `.env` is git-ignored. Secrets are never sent to models.
 * No cloud model is used, and personal data never leaves the machine.
+* Integration credentials (Google tokens, MCP headers and variables) are
+  encrypted in the database with `INTEGRATION_SECRET_KEY`, used only by the
+  backend and worker, and never returned by the API or shown to the model.
+  Google access is read-only. Text from email and MCP tools reaches the model
+  labelled as outside information, never as instructions; MCP tools are off
+  until you switch them on, and those marked "Changes" follow the approvals.
 * The assistant can only use the tools listed at `/api/assistant/status`:
   read tools, plus create/update task when writes are allowed. It cannot
   delete anything or edit people, projects or events, and it never sees

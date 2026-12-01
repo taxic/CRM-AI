@@ -208,3 +208,22 @@ class ApprovalStatus(StrEnum):
     rejected = "rejected"
     # Approved, but carrying it out failed (e.g. the task was deleted meanwhile).
     failed = "failed"
+
+
+class IntegrationKind(StrEnum):
+    """`google`: Google Calendar and Gmail (read-only). `mcp`: an MCP server whose
+    tools the assistant may use."""
+
+    google = "google"
+    mcp = "mcp"
+
+
+class IntegrationStatus(StrEnum):
+    """`pending`: waiting for the user to sign in. `connected`: working.
+    `needs_auth`: the sign-in expired or was revoked. `error`: the last
+    connection or sync failed (see last_error)."""
+
+    pending = "pending"
+    connected = "connected"
+    needs_auth = "needs_auth"
+    error = "error"
