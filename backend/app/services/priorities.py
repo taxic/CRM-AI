@@ -193,11 +193,10 @@ async def prioritised(
         meetings = await upcoming_meetings(session, now, now + timedelta(days=2), tz)
         wanted = {p for ps in people_of.values() for p in ps if p in meetings}
         if wanted:
-            names = dict(
-                (await session.execute(select(Person.id, Person.name).where(Person.id.in_(wanted))))
-                .tuples()
-                .all()
+            rows = await session.execute(
+                select(Person.id, Person.name).where(Person.id.in_(wanted))
             )
+            names = {pid: name for pid, name in rows}
 
     scored = []
     for t in tasks:

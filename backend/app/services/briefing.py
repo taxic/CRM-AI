@@ -111,7 +111,7 @@ async def build(session: AsyncSession, now: datetime, tz: ZoneInfo) -> dict[str,
         ids = {c.person_id for c in commitments if c.person_id}
         if ids:
             rows = await session.execute(select(Person.id, Person.name).where(Person.id.in_(ids)))
-            names = dict(rows.tuples().all())
+            names = {k: v for k, v in rows}
 
     def commitment_view(c: Commitment) -> dict[str, Any]:
         return {

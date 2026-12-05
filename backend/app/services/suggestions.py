@@ -181,7 +181,7 @@ async def _emails(
         )
         .order_by(Interaction.occurred_at)
     )
-    return list(rows.tuples())
+    return list(rows.all())
 
 
 async def _later_email(
@@ -210,7 +210,7 @@ async def _names(session: AsyncSession, ids: set[uuid.UUID]) -> dict[uuid.UUID, 
     if not ids:
         return {}
     rows = await session.execute(select(Person.id, Person.name).where(Person.id.in_(ids)))
-    return dict(rows.tuples().all())
+    return {k: v for k, v in rows}
 
 
 async def detect_email_followups(
