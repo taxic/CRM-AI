@@ -172,6 +172,9 @@ class NotificationKind(StrEnum):
     automation = "automation"
     approval = "approval"
     system = "system"
+    # Phase 8: the daily briefing, and an assistant run that continued after approvals.
+    briefing = "briefing"
+    assistant = "assistant"
 
 
 class NotificationStatus(StrEnum):
@@ -188,10 +191,12 @@ class ScheduleKind(StrEnum):
 
 
 class AutomationAction(StrEnum):
-    """`notify`: post a fixed message. `assistant`: run a prompt, post the answer."""
+    """`notify`: post a fixed message. `assistant`: run a prompt, post the answer.
+    `briefing`: build the daily briefing and post it (Phase 8)."""
 
     notify = "notify"
     assistant = "assistant"
+    briefing = "briefing"
 
 
 class JobStatus(StrEnum):
@@ -227,3 +232,40 @@ class IntegrationStatus(StrEnum):
     connected = "connected"
     needs_auth = "needs_auth"
     error = "error"
+
+
+class AgentRunStatus(StrEnum):
+    """One assistant run (a LangGraph thread). `waiting`: paused until the
+    approvals it proposed are decided, then resumed by the worker."""
+
+    running = "running"
+    waiting = "waiting"
+    done = "done"
+    failed = "failed"
+
+
+class SuggestionKind(StrEnum):
+    """Follow-ups the app proposes (Phase 8):
+
+    awaiting_reply     you emailed someone and they have not answered
+    reply_needed       someone emailed you and you have not answered
+    meeting_follow_up  a meeting with people just ended
+    reconnect          you are overdue to be in touch with someone
+    new_person         someone you email is not in the app yet
+    commitment         a promise spotted in an email
+    """
+
+    awaiting_reply = "awaiting_reply"
+    reply_needed = "reply_needed"
+    meeting_follow_up = "meeting_follow_up"
+    reconnect = "reconnect"
+    new_person = "new_person"
+    commitment = "commitment"
+
+
+class SuggestionStatus(StrEnum):
+    pending = "pending"
+    accepted = "accepted"
+    dismissed = "dismissed"
+    # No longer relevant (the reply arrived, the person was added by hand...).
+    expired = "expired"

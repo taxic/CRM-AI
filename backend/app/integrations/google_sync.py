@@ -44,6 +44,7 @@ from app.models.enums import (
 )
 from app.schemas import entities as s
 from app.schemas.provenance import SourceCreate
+from app.services import suggestions
 from app.services.entities import SERVICES
 from app.services.provenance import create_source
 from app.services.recurrence import RecurrenceError, get_zone, normalize_rule
@@ -66,6 +67,7 @@ class SyncResult:
     deleted: int = 0
     skipped: int = 0
     emails: int = 0
+    suggested: int = 0  # new contacts suggested from mail you sent
     notes: list[str] = field(default_factory=list)
 
     def summary(self) -> str | None:
@@ -79,6 +81,10 @@ class SyncResult:
                 parts.append(f"{n} event{'s' if n != 1 else ''} {label}")
         if self.emails:
             parts.append(f"{self.emails} email{'s' if self.emails != 1 else ''} recorded")
+        if self.suggested:
+            parts.append(
+                f"{self.suggested} new contact{'s' if self.suggested != 1 else ''} suggested"
+            )
         return ", ".join(parts) or None
 
 
@@ -389,9 +395,17 @@ async def import_message(
     }
     me = (integration.account or "").lower()
     people = await people_by_email(session, {sender, *recipients} - {me})
+    outbound = bool(me) and sender == me
+    if outbound:
+        # Someone you write to who is not in the app: suggest adding them (Phase 8).
+        names = {addr.lower(): name for name, addr in getaddresses([h.get("to", "")]) if addr}
+        for addr in sorted(set(names) - set(people) - {me}):
+            if await suggestions.record_new_contact(
+                session, email=addr, name=names[addr], source_id=None, at=message_time(message)
+            ):
+                result.suggested += 1
     if not people:
         return
-    outbound = bool(me) and sender == me
     participants: dict[Any, ParticipantRole] = {}
     if sender in people:
         participants[people[sender].id] = ParticipantRole.sender
@@ -413,6 +427,7 @@ async def import_message(
                 "provider": "google",
                 "from": h.get("from"),
                 "to": h.get("to"),
+                "thread_id": message.get("threadId"),
             },
         ),
         ACTOR,

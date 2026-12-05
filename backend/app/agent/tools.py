@@ -93,6 +93,8 @@ class ToolContext:
     # Writes are checked and then held as approvals instead of being applied.
     hold_writes: bool = False
     automation_id: uuid.UUID | None = None
+    # The assistant run (LangGraph thread) proposing held writes.
+    run_id: uuid.UUID | None = None
 
 
 @dataclass
@@ -755,6 +757,106 @@ async def list_reminders(ctx: ToolContext, a: ListRemindersArgs) -> ToolOutcome:
 
 # --- registry -----------------------------------------------------------------
 
+
+# --- intelligence (Phase 8) -----------------------------------------------------
+
+
+class PrioritiesArgs(ToolArgs):
+    limit: int = Field(default=7, ge=1, le=MAX_RESULTS)
+
+
+async def get_priorities(ctx: ToolContext, a: PrioritiesArgs) -> ToolOutcome:
+    from app.services.priorities import prioritised
+
+    items, total = await prioritised(ctx.session, ctx.now, ctx.tz, limit=a.limit)
+    return ToolOutcome(
+        data={
+            "open_tasks": total,
+            "most_important_first": [
+                {**task_view(x.task, ctx.tz), "score": x.score, "why": x.reasons} for x in items
+            ],
+        },
+        summary="Ranked the open tasks",
+    )
+
+
+class RelationshipsArgs(ToolArgs):
+    person: str | None = Field(
+        default=None, description="A name to look at one person; leave out for everyone"
+    )
+    only_overdue: bool = Field(default=False, description="Only people overdue for contact")
+
+
+async def get_relationships(ctx: ToolContext, a: RelationshipsArgs) -> ToolOutcome:
+    from app.services.relationships import all_health, health_for
+
+    if a.person:
+        people, _ = await svc.people.list(ctx.session, s.PersonFilters(q=a.person, limit=5))
+        if not people:
+            raise ToolError(f"No person matching '{a.person}'")
+        found = await health_for(ctx.session, people, ctx.now, ctx.tz)
+    else:
+        found = await all_health(ctx.session, ctx.now, ctx.tz)
+    if a.only_overdue:
+        found = [h for h in found if h.status == "overdue"]
+    return ToolOutcome(
+        data={
+            "people": [
+                {
+                    "person_id": str(h.person_id),
+                    "name": h.name,
+                    "status": h.status,
+                    "last_contact": local(h.last_contact_at, ctx.tz),
+                    "last_contact_about": h.last_contact_title,
+                    "contacts_last_90_days": h.contacts_90d,
+                    "keep_in_touch_every_days": h.cadence_days,
+                    "rhythm": h.cadence_source,
+                    "next_meeting": local(h.next_meeting_at, ctx.tz),
+                    "promises_you_owe": h.owed_by_me,
+                    "promises_owed_to_you": h.owed_to_me,
+                    "why": h.reasons,
+                }
+                for h in found[:MAX_RESULTS]
+            ]
+        },
+        summary="Checked relationships" + (f" with '{a.person}'" if a.person else ""),
+    )
+
+
+class FollowUpsArgs(ToolArgs):
+    limit: int = Field(default=10, ge=1, le=MAX_RESULTS)
+
+
+async def list_follow_ups(ctx: ToolContext, a: FollowUpsArgs) -> ToolOutcome:
+    from app.services import suggestions as suggestion_service
+
+    items, total = await suggestion_service.list_pending(ctx.session, ctx.now, limit=a.limit)
+    return ToolOutcome(
+        data={
+            "total": total,
+            "note": "Suggestions the app made; the user accepts or dismisses them on Today.",
+            "follow_ups": [
+                {"kind": x.kind.value, "title": x.title, "why": x.reason} for x in items
+            ],
+        },
+        summary=f"Found {total} suggested follow-up{'s' if total != 1 else ''}",
+    )
+
+
+class BriefingArgs(ToolArgs):
+    pass
+
+
+async def get_briefing(ctx: ToolContext, a: BriefingArgs) -> ToolOutcome:
+    from app.services import briefing as briefing_service
+
+    content = await briefing_service.build(ctx.session, ctx.now, ctx.tz)
+    return ToolOutcome(
+        data={"briefing": briefing_service.as_text(content, ctx.tz)},
+        summary="Prepared today's briefing",
+    )
+
+
 ALL_TOOLS: list[Tool] = [
     Tool(
         "search_tasks",
@@ -829,6 +931,37 @@ ALL_TOOLS: list[Tool] = [
         CreateReminderArgs,
         Permission.write,
         create_reminder,
+    ),
+    Tool(
+        "get_priorities",
+        "Rank open tasks by what matters most now (due dates, priority, meetings, deadlines), "
+        "with the reasons. Use it for 'what should I do first?'.",
+        PrioritiesArgs,
+        Permission.read,
+        get_priorities,
+    ),
+    Tool(
+        "get_relationships",
+        "How the user stands with people: last contact, usual rhythm, who is overdue for a "
+        "catch-up, next meeting and open promises.",
+        RelationshipsArgs,
+        Permission.read,
+        get_relationships,
+    ),
+    Tool(
+        "list_follow_ups",
+        "Follow-ups the app suggests: unanswered emails, meeting follow-ups, people to "
+        "reconnect with, promises found in email.",
+        FollowUpsArgs,
+        Permission.read,
+        list_follow_ups,
+    ),
+    Tool(
+        "get_briefing",
+        "Today's briefing: meetings, top tasks, promises due, people to reconnect with.",
+        BriefingArgs,
+        Permission.read,
+        get_briefing,
     ),
 ]
 
@@ -929,6 +1062,7 @@ async def _hold(ctx: ToolContext, tool: Tool, args: ToolArgs) -> ToolOutcome:
         timezone=ctx.tz.key,
         automation_id=ctx.automation_id,
         conversation_id=ctx.conversation_id,
+        run_id=ctx.run_id,
     )
     ctx.session.add(approval)
     await ctx.session.flush()

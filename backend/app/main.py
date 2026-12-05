@@ -16,6 +16,7 @@ from app.api import (
     entities,
     health,
     integrations,
+    intelligence,
     provenance,
     search,
 )
@@ -114,6 +115,7 @@ def create_app(
     for router in automation.routers:
         app.include_router(router)
     app.include_router(integrations.router)
+    app.include_router(intelligence.router)
     return app
 
 

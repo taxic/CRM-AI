@@ -135,6 +135,8 @@ class Approval(IdMixin, TimestampMixin, Base):
     timezone: Mapped[str] = mapped_column(String(64), default="UTC", server_default="UTC")
     automation_id: Mapped[uuid.UUID | None] = _fk("automations")
     conversation_id: Mapped[uuid.UUID | None] = _fk("assistant_conversations")
+    # The assistant run that proposed it; resumed once all its approvals are decided.
+    run_id: Mapped[uuid.UUID | None] = _fk("agent_runs")
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     result_summary: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)

@@ -14,7 +14,7 @@ export interface AutomationValues {
   weekdays: number[];
   interval_minutes: number;
   timezone: string;
-  action: "notify" | "assistant";
+  action: "notify" | "assistant" | "briefing";
   message: string;
 }
 
@@ -47,9 +47,19 @@ export function AutomationForm({
           <select name="action" value={kind} onChange={(e) => setKind(e.target.value as AutomationValues["action"])}>
             <option value="assistant">Ask the assistant, send me the answer</option>
             <option value="notify">Send me a fixed reminder</option>
+            <option value="briefing">Send me the daily briefing</option>
           </select>
         </label>
       </div>
+      {kind === "briefing" ? (
+        <>
+          <input type="hidden" name="message" value="Daily briefing" />
+          <p className="small muted">
+            Builds the Today page (meetings, what to do first, promises due, people to get back to) and posts it to your
+            inbox{assistantReady ? ", with a short summary written by your chat model" : ""}.
+          </p>
+        </>
+      ) : (
       <label>
         {kind === "assistant" ? "Prompt for the assistant" : "Message"}
         <textarea
@@ -65,6 +75,7 @@ export function AutomationForm({
           }
         />
       </label>
+      )}
       {kind === "assistant" ? (
         <p className="small muted">
           The assistant runs on its own and the answer lands in your inbox. Any change it wants to make (a task, a

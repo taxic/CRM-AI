@@ -70,6 +70,12 @@ class ProvenanceInput(InputModel):
 # --- People ---------------------------------------------------------------
 
 
+# Keep in touch at least every N days (relationship intelligence, Phase 8).
+ContactEvery = Annotated[
+    int, Field(ge=1, le=3650, description="Keep in touch at least every N days")
+]
+
+
 class PersonCreate(ProvenanceInput):
     name: Name
     email: EmailStr | None = None
@@ -77,6 +83,7 @@ class PersonCreate(ProvenanceInput):
     organization: ShortText | None = None
     job_title: ShortText | None = None
     notes: LongText | None = None
+    contact_every_days: ContactEvery | None = None
     status: PersonStatus = PersonStatus.active
 
 
@@ -88,6 +95,7 @@ class PersonUpdate(UpdateModel):
     organization: ShortText | None = None
     job_title: ShortText | None = None
     notes: LongText | None = None
+    contact_every_days: ContactEvery | None = None
     status: PersonStatus | None = None
 
 
@@ -98,6 +106,7 @@ class PersonRead(RecordRead):
     organization: str | None
     job_title: str | None
     notes: str | None
+    contact_every_days: int | None
     status: PersonStatus
 
 

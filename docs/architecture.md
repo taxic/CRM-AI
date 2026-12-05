@@ -71,6 +71,13 @@ backend/app/
   api/automation.py    /api/reminders, /notifications, /automations, /approvals, /worker
   worker/service.py    the worker: advisory lock, APScheduler, retries, heartbeat
   worker/jobs.py       the jobs themselves
+  agent/graph.py       Phase 8: the assistant loop as a LangGraph graph (pause/resume)
+  agent/checkpoint.py  LangGraph checkpoints in the app's database and transaction
+  services/priorities.py     task ranking with reasons
+  services/relationships.py  last contact, rhythm and health per person
+  services/suggestions.py    follow-up detection, accept / dismiss / snooze
+  services/briefing.py       the daily briefing and its optional model summary
+  api/intelligence.py  /api/priorities, /relationships, /people/{id}/insights, /suggestions, /briefing
   integrations/        Phase 7: secrets.py (encryption), google.py (OAuth + API calls),
                        google_sync.py (calendar/mail import), mcp.py (MCP client),
                        tools.py (Gmail and MCP tools for the assistant)
@@ -78,6 +85,7 @@ backend/app/
   api/integrations.py  /api/integrations
 backend/alembic/   migrations: 0001_baseline (empty), 0002_core_data_model,
                    0003_event_tz_recurrence, 0004_assistant_conversations,
+                   ... 0008_intelligence (agent runs/checkpoints, suggestions, briefings),
                    0005_memory_and_embeddings, 0006_automation
 ```
 
@@ -514,11 +522,23 @@ mail and MCP are capped and labelled as untrusted information.
 13. **Index on the way in, and in the background.** Each search embeds a
     bounded batch of waiting records first, so new records are findable at
     once; since Phase 6 the worker also indexes everything every few minutes.
-14. **Approvals as stored pending actions, not graph interrupts.** A held
+14. **Approvals as stored pending actions, plus a graph interrupt.** A held
     action is a row with a tool name and validated arguments; approving
-    replays it through the tool registry. This needs no agent runtime state,
-    survives restarts, and works the same from chat and from automations.
-    LangGraph is left for multi-step workflows (Phase 8).
+    replays it through the tool registry. Since Phase 8 the assistant loop
+    is a LangGraph graph (`agent -> tools -> agent`, and `wait` when changes
+    are pending). The run pauses at `wait`, and the worker resumes it once
+    every approval it proposed is decided, so multi-step requests continue.
+    Checkpoints are stored by our own saver (`app/agent/checkpoint.py`) in
+    the app's database through the request's session, so graph state and
+    the approvals it refers to commit together. LangGraph's own Postgres
+    saver would use separate psycopg connections.
+16. **Intelligence by rules, words by the model.** Prioritisation,
+    relationship health and follow-up detection are plain rules over the
+    data, with a reason for every point. They are fast, explainable and
+    independent of model quality. The model only writes the briefing
+    summary and finds promises in email, and both are optional. Suggestions
+    are stored with a stable dedupe key, so detection can run any number of
+    times, and nothing is created until the user accepts.
 15. **One worker process with a database lock** rather than a job queue:
     APScheduler in-process, PostgreSQL as the only state. Enough for a
     single user; Redis/Celery can come later if ever needed.

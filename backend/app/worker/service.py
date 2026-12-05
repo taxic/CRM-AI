@@ -55,8 +55,11 @@ def job_intervals(settings: Settings) -> list[tuple[str, timedelta]]:
         ("reminders", tick),
         ("automations", tick),
         ("integrations", tick),
+        ("agent-runs", tick),
         ("housekeeping", timedelta(hours=6)),
     ]
+    if settings.followup_interval_minutes > 0:
+        out.append(("follow-ups", timedelta(minutes=settings.followup_interval_minutes)))
     if settings.indexer_interval_minutes > 0:
         out.append(("search-index", timedelta(minutes=settings.indexer_interval_minutes)))
     return out
@@ -94,8 +97,10 @@ class Worker:
             "reminders": self.jobs.reminders,
             "automations": self.jobs.automations,
             "integrations": self.jobs.integrations,
+            "agent-runs": self.jobs.agent_runs,
             "housekeeping": self.jobs.housekeeping,
             "search-index": self.jobs.index,
+            "follow-ups": self.jobs.follow_ups,
         }
         return [(name, jobs[name], every) for name, every in job_intervals(self.settings)]
 

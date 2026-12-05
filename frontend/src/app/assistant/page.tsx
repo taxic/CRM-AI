@@ -91,7 +91,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
                 </ul>
               </div>
             ) : (
-              entries.map((entry) => (
+              entries.map((entry, index) => (
                 <div key={entry.id} className={`bubble bubble-${entry.role}`}>
                   {entry.actions.length ? (
                     <ul className="actions" aria-label="Actions taken">
@@ -107,6 +107,12 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
                     </ul>
                   ) : null}
                   <div className="bubble-text">{entry.text}</div>
+                  {index === entries.length - 1 && entry.actions.some((a) => a.approval_id) ? (
+                    <p className="muted small">
+                      Waiting for your approval in the <Link href="/inbox">Inbox</Link>. Once you decide, the assistant
+                      picks up from here.
+                    </p>
+                  ) : null}
                   {entry.recalled.length ? <Recalled items={entry.recalled} /> : null}
                 </div>
               ))

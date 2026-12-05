@@ -144,6 +144,24 @@ class Settings(BaseSettings):
     # Characters of an MCP tool result passed back to the model.
     mcp_max_result_chars: int = Field(default=8000, ge=500, le=200_000)
 
+    # --- Intelligence (Phase 8) ---------------------------------------------
+    # How often the worker looks for follow-ups (minutes); 0 turns it off.
+    followup_interval_minutes: int = Field(default=30, ge=0, le=24 * 60)
+    # Emails older than this are not looked at for follow-ups.
+    followup_lookback_days: int = Field(default=14, ge=1, le=365)
+    # Suggest following up when someone has not answered your email for N days...
+    followup_awaiting_reply_days: int = Field(default=3, ge=1, le=60)
+    # ...and replying when you have not answered theirs for N days.
+    followup_reply_needed_days: int = Field(default=1, ge=0, le=60)
+    # Suggest noting next steps after meetings with people.
+    followup_meetings: bool = True
+    # Let the local model look for promises in imported emails (only the
+    # email preview text, sent to MODEL_EXTRACTION, or MODEL_CHAT if unset).
+    followup_extract_commitments: bool = True
+    followup_extract_batch: int = Field(default=20, ge=1, le=500)
+    # Add a short written summary by the chat model to the daily briefing.
+    briefing_summary: bool = True
+
     @field_validator(
         "model_chat",
         "model_extraction",

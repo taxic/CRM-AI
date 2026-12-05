@@ -19,6 +19,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     Uuid,
@@ -56,6 +57,8 @@ class Person(IdMixin, TimestampMixin, ProvenanceMixin, Base):
     organization: Mapped[str | None] = mapped_column(String(200))
     job_title: Mapped[str | None] = mapped_column(String(200))
     notes: Mapped[str | None] = mapped_column(Text)
+    # Keep in touch at least every N days (Phase 8). Null: inferred from history.
+    contact_every_days: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[PersonStatus] = mapped_column(
         enum_column(PersonStatus, "status"),
         default=PersonStatus.active,

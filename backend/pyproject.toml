@@ -21,6 +21,8 @@ dependencies = [
     "pgvector>=0.3,<1",
     # In-process job scheduler for the background worker (Phase 6).
     "apscheduler>=3.10,<4",
+    # The assistant's agent graph: pause for approvals, resume afterwards (Phase 8).
+    "langgraph>=1.0,<2",
     # IANA time zone data, so zoneinfo works even where the OS has none.
     "tzdata>=2024.1",
 ]
