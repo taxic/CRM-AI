@@ -26,7 +26,7 @@ export interface Reminder {
   origin: string;
 }
 
-export type NotificationKind = "reminder" | "automation" | "approval" | "system";
+export type NotificationKind = "reminder" | "automation" | "approval" | "system" | "briefing" | "assistant";
 export type InboxView = "active" | "snoozed" | "dismissed";
 
 export interface Notification {
@@ -63,7 +63,7 @@ export interface Approval {
 }
 
 export type ScheduleKind = "daily" | "interval";
-export type AutomationAction = "notify" | "assistant";
+export type AutomationAction = "notify" | "assistant" | "briefing";
 export type JobStatus = "succeeded" | "failed" | "retrying";
 
 export interface Automation {
@@ -141,6 +141,8 @@ export const KIND_LABELS: Record<NotificationKind, string> = {
   automation: "Automation",
   approval: "Approval",
   system: "System",
+  briefing: "Briefing",
+  assistant: "Assistant",
 };
 
 export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
@@ -152,12 +154,14 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
 export const ACTION_LABELS: Record<AutomationAction, string> = {
   notify: "Post a message",
   assistant: "Ask the assistant",
+  briefing: "Daily briefing",
 };
 
 // --- helpers ------------------------------------------------------------------
 
 /** Where an inbox item leads: its record, the assistant run, or the automation. */
 export function notificationHref(n: Notification): string | null {
+  if (n.kind === "briefing") return "/today";
   return (
     recordHref(n.entity_type, n.entity_id) ??
     (n.conversation_id ? `/assistant?c=${n.conversation_id}` : null) ??
@@ -184,9 +188,10 @@ function text(fields: Fields, name: string): string | null {
 export function automationPayload(fields: Fields) {
   const name = text(fields, "name");
   if (!name) throw new FormError("Name is required");
-  const message = text(fields, "message");
+  const raw = text(fields, "action");
+  const action: AutomationAction = raw === "assistant" || raw === "briefing" ? raw : "notify";
+  const message = action === "briefing" ? (text(fields, "message") ?? "Daily briefing") : text(fields, "message");
   if (!message) throw new FormError("Message is required");
-  const action = text(fields, "action") === "assistant" ? "assistant" : "notify";
   const schedule = text(fields, "schedule") === "interval" ? "interval" : "daily";
   const timezone = text(fields, "timezone") ?? "UTC";
   if (!isValidTimeZone(timezone)) throw new FormError(`Unknown time zone: ${timezone}`);

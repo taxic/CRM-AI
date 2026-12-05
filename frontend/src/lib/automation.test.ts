@@ -87,3 +87,19 @@ describe("notificationHref", () => {
     expect(notificationHref(base)).toBeNull();
   });
 });
+
+describe("briefing automations", () => {
+  it("need no message and link to Today", () => {
+    const body = automationPayload({
+      name: "Morning briefing",
+      action: "briefing",
+      schedule: "daily",
+      time_of_day: "07:30",
+      timezone: "Europe/Madrid",
+      wd0: "on",
+      enabled: "on",
+    });
+    expect(body).toMatchObject({ action: "briefing", message: "Daily briefing", weekdays: [0] });
+    expect(notificationHref({ kind: "briefing", automation_id: "a" } as Notification)).toBe("/today");
+  });
+});

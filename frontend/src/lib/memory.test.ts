@@ -26,7 +26,8 @@ describe("links", () => {
   it("links records that have pages", () => {
     expect(recordHref("memory", "m")).toBe("/memory/m");
     expect(recordHref("task", "t")).toBe("/tasks/t");
-    expect(recordHref("person", "p")).toBeNull();
+    expect(recordHref("person", "p")).toBe("/people/p");
+    expect(recordHref("project", "p")).toBeNull();
     expect(recordHref("task", null)).toBeNull();
   });
 

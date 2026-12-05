@@ -935,3 +935,57 @@ a.inbox-title:hover {
     justify-content: flex-start;
   }
 }
+
+/* --- Phase 8: Today, People, follow-ups --------------------------------------- */
+
+.today-grid {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+
+.briefing-summary p:first-child {
+  font-size: 1.05rem;
+  line-height: 1.5;
+  margin-top: 0;
+}
+
+.agenda,
+.focus-list,
+.facts {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.agenda {
+  list-style: none;
+  padding-left: 0;
+}
+
+.focus-list li::marker {
+  font-weight: 600;
+}
+
+.badge-sugg-awaiting_reply,
+.badge-sugg-reply_needed {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.badge-sugg-meeting_follow_up,
+.badge-sugg-commitment {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.badge-sugg-reconnect,
+.badge-sugg-new_person {
+  background: var(--good-bg);
+  color: var(--good-fg);
+}
+
+.badge-kind-briefing,
+.badge-kind-assistant {
+  background: var(--task-bg);
+  color: var(--task-fg);
+}

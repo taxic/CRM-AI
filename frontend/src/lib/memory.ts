@@ -94,6 +94,7 @@ export function recordHref(type: string | null, id: string | null): string | nul
   if (type === "task") return `/tasks/${id}`;
   if (type === "event") return `/calendar/events/${id}`;
   if (type === "memory") return `/memory/${id}`;
+  if (type === "person") return `/people/${id}`;
   return null;
 }
 

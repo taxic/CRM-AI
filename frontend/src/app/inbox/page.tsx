@@ -68,7 +68,8 @@ export default async function InboxPage({
             Waiting for your approval <span className="badge badge-warn">{pending.length}</span>
           </h2>
           <p className="muted small">
-            The assistant proposed these while running on its own. Nothing changes until you approve.
+            The assistant proposed these. Nothing changes until you approve, and once everything from one request is
+            decided, the assistant carries on with it.
           </p>
           <ul className="inbox-list">
             {pending.map((a) => (

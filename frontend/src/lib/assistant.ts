@@ -58,6 +58,9 @@ export interface AgentReply {
   recalled: RecalledItem[];
   steps: number;
   finished: boolean;
+  /** Paused until its proposed changes are decided; it continues afterwards. */
+  waiting_for_approval?: boolean;
+  run_id?: string | null;
   error: string | null;
 }
 
