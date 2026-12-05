@@ -655,6 +655,7 @@ def test_worker_runs_jobs_and_reports_heartbeat(env):
         "reminders",
         "automations",
         "integrations",
+        "agent-runs",
         "housekeeping",
         "search-index",
     ]

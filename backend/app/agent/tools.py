@@ -93,6 +93,8 @@ class ToolContext:
     # Writes are checked and then held as approvals instead of being applied.
     hold_writes: bool = False
     automation_id: uuid.UUID | None = None
+    # The assistant run (LangGraph thread) proposing held writes.
+    run_id: uuid.UUID | None = None
 
 
 @dataclass
@@ -929,6 +931,7 @@ async def _hold(ctx: ToolContext, tool: Tool, args: ToolArgs) -> ToolOutcome:
         timezone=ctx.tz.key,
         automation_id=ctx.automation_id,
         conversation_id=ctx.conversation_id,
+        run_id=ctx.run_id,
     )
     ctx.session.add(approval)
     await ctx.session.flush()

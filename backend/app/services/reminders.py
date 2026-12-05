@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -472,7 +472,7 @@ async def list_reminders(
     total = (await session.execute(select(func.count(Reminder.id)).where(*clauses))).scalar_one()
     rows = await session.scalars(
         select(Reminder)
-        .where(and_(*clauses))
+        .where(*clauses)
         .order_by(Reminder.remind_at, Reminder.id)
         .limit(filters.limit)
         .offset(filters.offset)

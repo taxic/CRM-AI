@@ -21,6 +21,13 @@ from app.models.entities import (
 )
 from app.models.enums import EntityType
 from app.models.integrations import Integration
+from app.models.intelligence import (
+    AgentCheckpoint,
+    AgentCheckpointWrite,
+    AgentRun,
+    Briefing,
+    Suggestion,
+)
 from app.models.memory import Embedding, Memory
 from app.models.provenance import Activity, EntityLink, Source
 
@@ -37,6 +44,10 @@ ENTITY_MODELS: dict[EntityType, type] = {
 __all__ = [
     "ENTITY_MODELS",
     "Activity",
+    "AgentCheckpoint",
+    "AgentCheckpointWrite",
+    "AgentRun",
+    "Briefing",
     "Approval",
     "Automation",
     "Commitment",
@@ -56,6 +67,7 @@ __all__ = [
     "Project",
     "Reminder",
     "Source",
+    "Suggestion",
     "Task",
     "WorkerHeartbeat",
 ]

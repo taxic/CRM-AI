@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 
 from app.agent.assistant import Assistant
 from app.core.config import Settings
@@ -26,8 +26,10 @@ from app.integrations import google_sync
 from app.integrations.google import GoogleAuthError
 from app.llm.base import ModelProvider, ModelProviderError
 from app.llm.capabilities import CapabilityCache
-from app.models import Automation, Integration, JobRun
+from app.models import AgentRun, Approval, Automation, Conversation, Integration, JobRun
 from app.models.enums import (
+    AgentRunStatus,
+    ApprovalStatus,
     AutomationAction,
     IntegrationKind,
     IntegrationStatus,
@@ -103,6 +105,13 @@ class Jobs:
         cutoff = self.clock() - timedelta(days=self.settings.job_history_days)
         async with self.db.sessionmaker() as session:
             result = await session.execute(delete(JobRun).where(JobRun.started_at < cutoff))
+            # Finished assistant runs (their messages stay in the conversation).
+            await session.execute(
+                delete(AgentRun).where(
+                    AgentRun.status.in_([AgentRunStatus.done, AgentRunStatus.failed]),
+                    AgentRun.updated_at < cutoff,
+                )
+            )
             await session.commit()
         removed = result.rowcount or 0
         return f"Removed {removed} old job runs" if removed else None
@@ -249,6 +258,87 @@ class Jobs:
                 )
             )
             await session.commit()
+
+    # --- paused assistant runs ------------------------------------------------------
+
+    async def agent_runs(self) -> str | None:
+        """Resume assistant runs whose approvals have all been decided."""
+        now = self.clock()
+        pending = (
+            select(Approval.id)
+            .where(Approval.run_id == AgentRun.id, Approval.status == ApprovalStatus.pending)
+            .exists()
+        )
+        async with self.db.sessionmaker() as session:
+            ready = list(
+                await session.scalars(
+                    select(AgentRun.id)
+                    .where(
+                        AgentRun.status == AgentRunStatus.waiting,
+                        ~pending,
+                        or_(AgentRun.next_attempt_at.is_(None), AgentRun.next_attempt_at <= now),
+                    )
+                    .order_by(AgentRun.updated_at, AgentRun.id)
+                    .limit(AUTOMATION_BATCH)
+                )
+            )
+        resumed = 0
+        for run_id in ready:
+            resumed += await self.resume_run(run_id)
+        return (
+            f"Continued {resumed} assistant run{'s' if resumed != 1 else ''}" if resumed else None
+        )
+
+    async def resume_run(self, run_id) -> bool:
+        """Resume one run. Never raises; returns whether it continued."""
+        assistant = Assistant(self.provider, self.settings, self.capabilities, clock=self.clock)
+        async with self.db.sessionmaker() as session:
+            try:
+                reply = await assistant.resume(session, run_id)
+                if reply is None:
+                    await session.commit()
+                    return False
+                run = await session.get(AgentRun, run_id)
+                run.failures = 0
+                run.next_attempt_at = None
+                title = await session.scalar(
+                    select(Conversation.title).where(Conversation.id == reply.conversation_id)
+                )
+                body = reply.reply
+                if reply.waiting_for_approval:
+                    body += "\n\nIt proposed more changes, waiting for your approval."
+                notify(
+                    session,
+                    kind=NotificationKind.assistant,
+                    title=f"Assistant continued: {title or 'your request'}",
+                    body=body,
+                    automation_id=run.automation_id,
+                    conversation_id=reply.conversation_id,
+                )
+                await session.commit()
+                return True
+            except Exception as exc:  # noqa: BLE001 - recorded, retried, then given up
+                await session.rollback()
+                error = error_text(exc)
+                logger.warning("Resuming assistant run %s failed: %s", run_id, error)
+            run = await session.get(AgentRun, run_id)
+            if run is None:
+                return False
+            run.failures += 1
+            run.error = error[:2000]
+            if run.failures >= self.settings.job_max_attempts:
+                run.status = AgentRunStatus.failed
+                notify(
+                    session,
+                    kind=NotificationKind.system,
+                    title="The assistant could not continue after your approval",
+                    body=f"Your decisions were carried out, but the follow-up failed: {error}",
+                    conversation_id=run.conversation_id,
+                )
+            else:
+                run.next_attempt_at = self.clock() + retry_delay(self.settings, run.failures)
+            await session.commit()
+            return False
 
     # --- integrations -------------------------------------------------------------
 

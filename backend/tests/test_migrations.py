@@ -18,4 +18,4 @@ def test_downgrade_and_upgrade_round_trip():
         run_alembic("downgrade", "0001_baseline")
     finally:
         run_alembic("upgrade", "head")
-    assert "0007_integrations" in run_alembic("current").stdout
+    assert "0008_intelligence" in run_alembic("current").stdout

@@ -71,7 +71,9 @@ APPROVAL = """
 Approval: changes you make (creating or updating tasks, memories, reminders) are not
 applied right away. Each one is queued for the user's approval and the tool says
 "waiting_for_approval". Tell the user what you proposed and that it waits for approval;
-never claim it is done.
+never claim it is done. If a later step needs the result of a change that is waiting
+(for example the id of a task you proposed), say what you will do next and stop: once
+the user decides, you get an "Approval update" message and continue from there.
 """
 
 UNATTENDED = """
