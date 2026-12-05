@@ -36,7 +36,9 @@ from app.models.enums import (
     JobStatus,
     NotificationKind,
 )
+from app.services import briefing as briefing_service
 from app.services import reminders
+from app.services import suggestions as suggestion_service
 from app.services.automations import compute_next
 from app.services.notifications import notify
 from app.services.recurrence import get_zone
@@ -186,6 +188,19 @@ class Jobs:
             )
             return "Posted the message to the inbox"
 
+        if a.action == AutomationAction.briefing:
+            tz = get_zone(a.timezone)
+            b = await briefing_service.generate(
+                session, self.settings, self.provider, now, tz, with_summary=True
+            )
+            body = b.summary or briefing_service.as_text(b.content, tz)
+            if b.summary:
+                body += "\n\nThe full briefing is on the Today page."
+            notify(
+                session, kind=NotificationKind.briefing, title=a.name, body=body, automation_id=a.id
+            )
+            return "Posted the briefing" + (" (with summary)" if b.summary else "")
+
         assistant = Assistant(self.provider, self.settings, self.capabilities, clock=self.clock)
         local_day = now.astimezone(get_zone(a.timezone)).strftime("%a %d %b %H:%M")
         reply = await assistant.chat(
@@ -258,6 +273,16 @@ class Jobs:
                 )
             )
             await session.commit()
+
+    # --- follow-ups -------------------------------------------------------------------
+
+    async def follow_ups(self) -> str | None:
+        async with self.db.sessionmaker() as session:
+            result = await suggestion_service.detect(
+                session, self.settings, self.provider, self.clock()
+            )
+            await session.commit()
+        return result.summary()
 
     # --- paused assistant runs ------------------------------------------------------
 

@@ -25,6 +25,7 @@ from app.models.intelligence import (
     AgentCheckpoint,
     AgentCheckpointWrite,
     AgentRun,
+    AppState,
     Briefing,
     Suggestion,
 )
@@ -47,6 +48,7 @@ __all__ = [
     "AgentCheckpoint",
     "AgentCheckpointWrite",
     "AgentRun",
+    "AppState",
     "Briefing",
     "Approval",
     "Automation",

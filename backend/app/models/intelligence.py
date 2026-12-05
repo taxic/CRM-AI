@@ -150,3 +150,16 @@ class Briefing(IdMixin, TimestampMixin, Base):
     model: Mapped[str | None] = mapped_column(String(200))
     summary_error: Mapped[str | None] = mapped_column(Text)
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AppState(Base):
+    """Small named values the app keeps between runs (e.g. how far the
+    follow-up detector has read). Not user data."""
+
+    __tablename__ = "app_state"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
