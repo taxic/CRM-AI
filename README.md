@@ -24,7 +24,7 @@ It runs entirely on infrastructure you control. Local models via
 | --- | --- | --- |
 | `frontend` | Next.js, React, TypeScript | 3000 |
 | `backend` | Python, FastAPI, Pydantic, SQLAlchemy, Alembic | 8000 (`/docs` for the API) |
-| `worker` | Same image as the backend: APScheduler jobs (reminders, automations, indexing) | none |
+| `worker` | Same image as the backend: APScheduler jobs (reminders, automations, indexing, sync, follow-ups, resuming the assistant) | none |
 | `postgres` | PostgreSQL 16 with pgvector available | 5432 |
 | `ollama` | Ollama (optional compose profile) | 11434 |
 
@@ -339,6 +339,65 @@ curl -s -X POST $API/integrations/mcp -H 'content-type: application/json' \
 curl -s $API/assistant/status                   # every tool the assistant has, with origin
 ```
 
+## Today, people and follow-ups
+
+**Today** (http://localhost:3000/today) is the daily briefing: today's
+meetings and who attends, the tasks to do first with the reason for each,
+promises due this week (yours and other people's), people you are overdue to
+contact, and suggested follow-ups. **Refresh** asks the chat model for a
+short written summary at the top. Without a model the page still works and
+just leaves the summary out. **Schedule it** creates a *Daily briefing*
+automation, which posts the briefing to your Inbox on weekday mornings. You
+can change it under Automations.
+
+**What to do first** is worked out by fixed rules, not by the model, so the
+order is predictable and works with small models. Points come from being
+overdue or due soon, priority, being in progress, a project deadline this
+week, and a meeting in the next two days with someone the task is linked to.
+Each point is shown as a reason. The same list is at `GET /api/priorities`,
+and the assistant can use it ("what should I do first?").
+
+**People** lists everyone with their relationship health: when you were last
+in touch (emails, calls, notes and past meetings all count), your usual
+rhythm, and whether a catch-up is due. You can set "keep in touch every N
+days" on a person. If you don't, the rhythm is the typical gap between your
+last contacts, which needs at least three, and it gets 50% extra slack
+because it is a guess. Each person's page shows their history, upcoming
+meetings, open promises both ways, and suggestions about them.
+
+**Suggested follow-ups** are found by the worker every 30 minutes
+(`FOLLOWUP_INTERVAL_MINUTES`), or right away with **Check now**:
+
+| Suggestion | When |
+| --- | --- |
+| No reply yet | You emailed someone in the app and they have not answered in 3 days |
+| Reply needed | Someone in the app emailed you and you have not answered in 1 day |
+| After a meeting | A meeting with people ended in the last day |
+| Catch up | You are overdue to be in touch with someone, with no meeting planned |
+| New contact | You emailed an address that is not in the app (from Gmail) |
+| Promise in email | Your local model found a promise in an email ("I'll send it Friday") |
+
+Nothing is created on its own. **Make task / Add person / Track promise**
+creates the record, with the email or meeting kept as its source. **Later**
+hides the suggestion until tomorrow at 08:00, and **Dismiss** drops it for
+good. Suggestions that stop being true expire by themselves, for example when
+the reply arrives. Promises are read from the email preview only. That text
+goes to `MODEL_EXTRACTION`, or to `MODEL_CHAT` if that is not set, and never
+leaves your machine. Turn this off with `FOLLOWUP_EXTRACT_COMMITMENTS=false`.
+
+### The assistant continues after approvals
+
+Since Phase 8 the assistant runs as a LangGraph graph. When it proposes
+changes that need your approval, in automations or everywhere with
+`ASSISTANT_APPROVAL=always`, the run pauses and its state is saved in the
+database. Once you have approved or rejected everything it proposed, the
+worker resumes the run within one tick. The assistant gets the results (with
+the new record's id) and carries on. For example, it can set a reminder on
+the task you just approved. The continuation is added to the same chat and
+posted to your Inbox. If the model is unreachable, the worker tries again a
+few times. If it still fails, it tells you in the Inbox, and the changes you
+approved stay done either way.
+
 ## Using the data API
 
 Interactive docs for every endpoint are at http://localhost:8000/docs. A quick
@@ -395,6 +454,12 @@ the full list with comments. The important ones:
 | `GOOGLE_CALENDAR_PAST_DAYS` | `90` | First sync: how far back events are imported |
 | `GOOGLE_GMAIL_IMPORT_DAYS` | `14` | First sync: how far back emails are matched to people |
 | `MCP_ALLOW_STDIO` | `false` | Allow MCP servers started as a command inside the backend |
+| `FOLLOWUP_INTERVAL_MINUTES` | `30` | How often follow-ups are looked for; `0` turns it off |
+| `FOLLOWUP_LOOKBACK_DAYS` | `14` | Emails older than this are not followed up |
+| `FOLLOWUP_AWAITING_REPLY_DAYS` / `FOLLOWUP_REPLY_NEEDED_DAYS` | `3` / `1` | Days before "no reply yet" / "reply needed" |
+| `FOLLOWUP_MEETINGS` | `true` | Suggest follow-ups after meetings with people |
+| `FOLLOWUP_EXTRACT_COMMITMENTS` | `true` | Let the local model look for promises in email previews |
+| `BRIEFING_SUMMARY` | `true` | Add a model-written summary to the daily briefing |
 | `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `text` | `json` for structured logs |
 | `DEFAULT_TIMEZONE` | `UTC` | Time zone the UI uses until it detects your browser's, and the assistant's fallback |
 

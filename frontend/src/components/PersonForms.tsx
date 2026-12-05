@@ -17,7 +17,8 @@ export function AddPersonForm() {
         type="number"
         min={1}
         max={3650}
-        placeholder="Keep in touch every … days"
+        placeholder="Every … days"
+        title="Keep in touch every how many days (optional)"
         aria-label="Keep in touch every how many days"
       />
       <button className="button primary" disabled={pending}>

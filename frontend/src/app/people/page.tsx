@@ -74,7 +74,9 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
                     {r.name}
                   </Link>
                   <div className="task-meta">
-                    {r.last_contact_at ? `Last in touch ${relativeDay(r.last_contact_at, now, tz)}` : "No contact yet"}
+                    {r.last_contact_at
+                      ? `Last in touch ${r.days_since !== null && r.days_since > 1 ? `${r.days_since} days ago` : relativeDay(r.last_contact_at, now, tz)}`
+                      : "No contact yet"}
                     {" · "}
                     {cadenceText(r)}
                     {r.next_meeting_at ? ` · meeting ${relativeDay(r.next_meeting_at, now, tz)}` : ""}

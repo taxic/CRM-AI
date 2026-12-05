@@ -70,7 +70,7 @@ export default async function PersonPage({
           <li>
             Last in touch:{" "}
             {r.last_contact_at
-              ? `${relativeDay(r.last_contact_at, now, tz)}${r.last_contact_title ? ` (${r.last_contact_title})` : ""}`
+              ? `${r.days_since !== null && r.days_since > 1 ? `${r.days_since} days ago` : relativeDay(r.last_contact_at, now, tz)}${r.last_contact_title ? ` (${r.last_contact_title})` : ""}`
               : "never recorded"}
           </li>
           <li>Rhythm: {cadenceText(r)}</li>

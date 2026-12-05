@@ -329,8 +329,7 @@ async def detect_meetings(
                 kind=SuggestionKind.meeting_follow_up,
                 key=f"meeting_follow_up:{event.id}:{occ.starts_at.isoformat()}",
                 title=f"Follow up on '{event.title}'",
-                reason=f"Met {who} {_day(occ.starts_at, tz)} "
-                f"{occ.starts_at.astimezone(tz):%H:%M}. Note the next steps while fresh.",
+                reason=f"Met {who} on {_day(occ.starts_at, tz)}. Note the next steps while fresh.",
                 person_id=people[0] if len(people) == 1 else None,
                 source_id=event.source_id,
                 occurred_at=ended,

@@ -11,8 +11,8 @@ the previous one is complete and verified.
 | 4. AI foundation | One agent on Ollama: understand requests, retrieve context, create/update tasks through validated operations; capability tests before relying on tool calling | **Done** |
 | 5. Memory and context | Contextual retrieval (pgvector), structured memory, provenance | **Done** |
 | 6. Automation | Background execution, scheduling, triggers, retries, reminders (APScheduler first) | **Done** |
-| 7. Integrations | MCP client support and integration management; one integration first (Google Calendar + Gmail, read-only) | **Done** (pending review) |
-| 8. Intelligence | Prioritisation, briefings, relationship intelligence, follow-ups | |
+| 7. Integrations | MCP client support and integration management; one integration first (Google Calendar + Gmail, read-only) | **Done** |
+| 8. Intelligence | Prioritisation, briefings, relationship intelligence, follow-ups; assistant on LangGraph (pause for approvals, resume) | **Done** (pending review) |
 
 ## Phase 1 known gaps
 
@@ -120,3 +120,23 @@ the previous one is complete and verified.
   hint: the user decides each tool's tier.
 * Verified against a fake Google API and a local MCP server only; a real
   Google sign-in still needs a check on Raquel's machine.
+
+## Phase 8 known gaps
+
+* Verified with a simulated model (unit tests against real PostgreSQL, and a
+  browser run with a fake Ollama). The briefing summary, promise extraction
+  and the assistant's continuation after approvals need a check with a real
+  model such as qwen3:8b; prompts may need tuning.
+* Promises are found in the Gmail preview (about 200 characters), not the
+  full email body, so longer emails can be missed.
+* "Reply needed" and "no reply yet" match by person, not by thread: any later
+  email from or to that person counts as an answer. Thread ids are now
+  recorded for new emails, ready for a stricter rule.
+* Follow-up wording uses DEFAULT_TIMEZONE for dates (the worker does not know
+  the browser's zone); set it to your own zone.
+* Priorities are rule-based with fixed weights; the weights are not yet
+  settings, and the model is not asked to rank.
+* A paused assistant run is resumed only after every approval it proposed is
+  decided; approvals left pending keep it paused indefinitely.
+* People still have one email address; a contact who writes from two
+  addresses is matched on one only.
