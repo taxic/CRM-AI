@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BackLink } from "@/components/BackLink";
 import { deleteTask } from "@/app/tasks/actions";
 import { DeleteButton } from "@/components/DeleteButton";
 import { Reminders } from "@/components/Reminders";
@@ -37,9 +38,7 @@ export default async function TaskPage({
     <>
       <div className="page-head">
         <div>
-          <Link href={returnTo} className="small">
-            ← Back
-          </Link>
+          <BackLink href={returnTo} />
           <h1>Edit task</h1>
           <p className="muted small">
             Created {formatInstant(task.created_at, tz, { dateStyle: "medium", timeStyle: "short" })}

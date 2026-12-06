@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BackLink } from "@/components/BackLink";
 import { EventForm } from "@/components/EventForm";
 import { listProjects } from "@/lib/backend";
 import { safeReturnPath } from "@/lib/forms";
@@ -22,9 +23,7 @@ export default async function NewEventPage({
     <>
       <div className="page-head">
         <div>
-          <Link href={returnTo} className="small">
-            ← Back
-          </Link>
+          <BackLink href={returnTo} />
           <h1>New event</h1>
         </div>
       </div>

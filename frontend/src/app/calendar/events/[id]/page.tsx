@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BackLink } from "@/components/BackLink";
 import { deleteEvent } from "@/app/calendar/actions";
 import { DeleteButton } from "@/components/DeleteButton";
 import { EventForm } from "@/components/EventForm";
@@ -39,9 +40,7 @@ export default async function EditEventPage({
     <>
       <div className="page-head">
         <div>
-          <Link href={returnTo} className="small">
-            ← Back
-          </Link>
+          <BackLink href={returnTo} />
           <h1>Edit event</h1>
           {repeats ? (
             <p className="muted small">
