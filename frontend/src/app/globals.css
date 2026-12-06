@@ -26,6 +26,7 @@
   --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --sidebar-w: 232px;
+  --on-accent: #ffffff;
   color-scheme: light dark;
 }
 
@@ -49,6 +50,7 @@
     --task-bg: #2a2340;
     --task-fg: #c7b5ff;
     --sidebar-bg: #15191e;
+    --on-accent: #0d1220;
     --hover-bg: rgba(255, 255, 255, 0.06);
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
     --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35);
@@ -113,7 +115,7 @@ code {
   height: 28px;
   border-radius: 8px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -637,7 +639,7 @@ textarea:focus {
 .button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .button.primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 88%, #000);
@@ -904,7 +906,7 @@ textarea {
 }
 .cal-day.today .cal-date {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
 }
 .cal-items {
@@ -944,7 +946,7 @@ textarea {
 }
 .chip-allday {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .chip-tentative {
   border: 1px dashed var(--accent);
