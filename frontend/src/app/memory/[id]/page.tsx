@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BackLink } from "@/components/BackLink";
 import { DeleteButton } from "@/components/DeleteButton";
 import { EditMemoryForm } from "@/components/MemoryForms";
 import { safeReturnPath } from "@/lib/forms";
@@ -37,9 +38,7 @@ export default async function MemoryDetailPage({
     <>
       <div className="page-head">
         <div>
-          <Link href={returnTo} className="small">
-            ← Back
-          </Link>
+          <BackLink href={returnTo} />
           <h1>Edit memory</h1>
           <p className="muted small">
             {memory.origin === "assistant" ? "Saved by the assistant" : "Added by you"} {when(memory.created_at)}

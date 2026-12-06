@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BackLink } from "@/components/BackLink";
 import { JOB_STATUS_LABELS } from "@/lib/automation";
 import {
   getIntegration,
@@ -67,9 +68,7 @@ export default async function IntegrationPage({
     <>
       <div className="page-head">
         <div>
-          <Link href="/integrations" className="small">
-            ← Integrations
-          </Link>
+          <BackLink href="/integrations" />
           <h1>{i.name}</h1>
           <p className="muted small">
             <span className={`badge ${i.enabled ? STATUS_BADGES[i.status] : "badge-muted"}`}>

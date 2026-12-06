@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
-import { NavLinks } from "@/components/NavLinks";
+import { Suspense } from "react";
+import { AppNav } from "@/components/AppNav";
+import { NavProgress } from "@/components/NavProgress";
 import { TimeZoneSync } from "@/components/TimeZoneSync";
 import { inboxCount } from "@/lib/automation";
 import { viewerTimeZone } from "@/lib/timezone";
@@ -16,15 +18,14 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en">
       <body>
-        <header className="topbar">
-          <span className="brand">Personal Operations</span>
-          <NavLinks inboxCount={newItems} />
-          <span className="muted small topbar-tz" title="Times are shown in this time zone">
-            {tz}
-          </span>
-        </header>
+        <Suspense fallback={null}>
+          <NavProgress />
+        </Suspense>
+        <div className="shell">
+          <AppNav inboxCount={newItems} timeZone={tz} />
+          <main className="container">{children}</main>
+        </div>
         <TimeZoneSync current={tz} />
-        <main className="container">{children}</main>
       </body>
     </html>
   );

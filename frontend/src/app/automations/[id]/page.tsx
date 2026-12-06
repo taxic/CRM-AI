@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BackLink } from "@/components/BackLink";
 import { AutomationForm } from "@/components/AutomationForm";
 import { DeleteButton } from "@/components/DeleteButton";
 import { getAssistantStatus } from "@/lib/assistant";
@@ -35,9 +36,7 @@ export default async function AutomationPage({
     <>
       <div className="page-head">
         <div>
-          <Link href="/automations" className="small">
-            ← Automations
-          </Link>
+          <BackLink href="/automations" />
           <h1>{a.name}</h1>
           <p className="muted small">
             {a.schedule_text} ({a.timezone}) ·{" "}

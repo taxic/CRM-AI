@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BackLink } from "@/components/BackLink";
 import { notFound } from "next/navigation";
 import { EditPersonForm } from "@/components/PersonForms";
 import { SuggestionList } from "@/components/Suggestions";
@@ -49,11 +50,9 @@ export default async function PersonPage({
 
   return (
     <>
-      <p className="small">
-        <Link href="/people">← People</Link>
-      </p>
       <div className="page-head">
         <div>
+          <BackLink href="/people" />
           <h1>{person.name}</h1>
           <p className="muted">
             {[person.job_title, person.organization, person.email].filter(Boolean).join(" · ") || "No details yet"}
