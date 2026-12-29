@@ -398,6 +398,27 @@ posted to your Inbox. If the model is unreachable, the worker tries again a
 few times. If it still fails, it tells you in the Inbox, and the changes you
 approved stay done either way.
 
+## On your phone (home-screen app)
+
+The web app can be installed on a phone's home screen, where it opens full
+screen without a browser bar. Installing needs HTTPS, which
+[Tailscale](https://tailscale.com) provides without opening the app to the
+internet. With Tailscale on both the server and the phone:
+
+1. On the server: `tailscale serve --bg 3000`. It prints the address, like
+   `https://<machine>.<tailnet>.ts.net`.
+2. On the phone, open that address in Chrome.
+3. Tap **⋮ → Add to Home screen → Install** (the wording varies by version).
+
+If the phone is offline, Tailscale is off or the server is asleep, the app
+shows a "Can't reach home" page with a **Try again** button. That page is the
+only thing the service worker stores on the phone; everything else is always
+loaded live.
+
+There is no login yet, so anyone who can reach the address can use the app. Use
+`tailscale serve` (your tailnet only), never `tailscale funnel` (public), and
+limit access with Tailscale's access controls if you share your tailnet.
+
 ## Using the data API
 
 Interactive docs for every endpoint are at http://localhost:8000/docs. A quick
@@ -511,7 +532,8 @@ make restore FILE=backups/opsys-<timestamp>.dump   # replaces all current data
 ## Security notes
 
 * Every published port binds to `127.0.0.1`. Do not expose the stack to a
-  network until authentication is added (planned).
+  network until authentication is added (planned). For your own phone, use
+  `tailscale serve` as described in "On your phone".
 * `.env` is git-ignored. Secrets are never sent to models.
 * No cloud model is used, and personal data never leaves the machine.
 * Integration credentials (Google tokens, MCP headers and variables) are
