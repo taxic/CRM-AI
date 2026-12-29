@@ -398,6 +398,31 @@ posted to your Inbox. If the model is unreachable, the worker tries again a
 few times. If it still fails, it tells you in the Inbox, and the changes you
 approved stay done either way.
 
+## Health and fitness
+
+**Health** (http://localhost:3000/fitness, under **More** on a phone) tracks
+body measurements and workouts.
+
+**Measurements:** weight, body fat, waist, chest, hips, biceps, thighs and
+calves are ready to use, with left and right separate where it matters. Fill
+in only what you measured. Each metric has a page with its chart and values.
+You can add your own, such as neck, or resting pulse in bpm, and hide the ones
+you don't use. There is one value per metric per day: logging the same day
+again replaces it.
+
+**Workouts:** start one, add an exercise from the list or create your own, and
+add sets of reps and weight. Cardio takes distance and time, and a plank takes
+time. Every set is saved as you add it, and each exercise shows what you did
+last time. **Repeat** copies an earlier workout with its sets not done yet:
+change the numbers and press **Done** on each. Only done sets count towards
+the history, best set and progress chart of an exercise.
+
+Everything is stored in kg, cm and km. The switch at the top of the page shows
+and reads lb, inches and miles instead, without changing what is stored.
+
+The data stays in your own database, but as the app has no login, anyone who
+can open the app can see it.
+
 ## On your phone (home-screen app)
 
 The web app can be installed on a phone's home screen, where it opens full

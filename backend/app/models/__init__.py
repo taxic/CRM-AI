@@ -20,6 +20,7 @@ from app.models.entities import (
     Task,
 )
 from app.models.enums import EntityType
+from app.models.fitness import BodyMeasurement, BodyMetric, Exercise, Workout, WorkoutSet
 from app.models.integrations import Integration
 from app.models.intelligence import (
     AgentCheckpoint,
@@ -52,6 +53,8 @@ __all__ = [
     "Briefing",
     "Approval",
     "Automation",
+    "BodyMeasurement",
+    "BodyMetric",
     "Commitment",
     "Conversation",
     "ConversationMessage",
@@ -59,6 +62,7 @@ __all__ = [
     "EntityLink",
     "Event",
     "EventAttendee",
+    "Exercise",
     "Integration",
     "Interaction",
     "JobRun",
@@ -72,4 +76,6 @@ __all__ = [
     "Suggestion",
     "Task",
     "WorkerHeartbeat",
+    "Workout",
+    "WorkoutSet",
 ]

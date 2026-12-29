@@ -42,6 +42,9 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           </p>
         </div>
         <div className="page-actions">
+          <Link href="/fitness" className="button small">
+            Log health
+          </Link>
           <form action={rebuildBriefing}>
             <button className="button small">{b.summary ? "Refresh" : "Refresh with summary"}</button>
           </form>

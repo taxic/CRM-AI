@@ -269,3 +269,30 @@ class SuggestionStatus(StrEnum):
     dismissed = "dismissed"
     # No longer relevant (the reply arrived, the person was added by hand...).
     expired = "expired"
+
+
+class MetricDimension(StrEnum):
+    mass = "mass"
+    length = "length"
+    percent = "percent"
+    other = "other"
+
+
+class ExerciseKind(StrEnum):
+    """Which numbers a set records: strength is reps (and weight), cardio is
+    time and distance, timed is time only (a plank)."""
+
+    strength = "strength"
+    cardio = "cardio"
+    timed = "timed"
+
+
+class MuscleGroup(StrEnum):
+    legs = "legs"
+    glutes = "glutes"
+    back = "back"
+    chest = "chest"
+    shoulders = "shoulders"
+    arms = "arms"
+    core = "core"
+    full_body = "full_body"

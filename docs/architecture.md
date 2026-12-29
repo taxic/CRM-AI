@@ -78,6 +78,8 @@ backend/app/
   services/suggestions.py    follow-up detection, accept / dismiss / snooze
   services/briefing.py       the daily briefing and its optional model summary
   api/intelligence.py  /api/priorities, /relationships, /people/{id}/insights, /suggestions, /briefing
+  models/fitness.py, services/fitness.py, api/fitness.py
+                       /api/fitness: body measurements, exercises and workouts
   integrations/        Phase 7: secrets.py (encryption), google.py (OAuth + API calls),
                        google_sync.py (calendar/mail import), mcp.py (MCP client),
                        tools.py (Gmail and MCP tools for the assistant)
@@ -86,6 +88,7 @@ backend/app/
 backend/alembic/   migrations: 0001_baseline (empty), 0002_core_data_model,
                    0003_event_tz_recurrence, 0004_assistant_conversations,
                    ... 0008_intelligence (agent runs/checkpoints, suggestions, briefings),
+                   0009_fitness (measurements, exercises, workouts, starter lists),
                    0005_memory_and_embeddings, 0006_automation
 ```
 
@@ -470,6 +473,27 @@ switched on (`mcp_<server>_<tool>`, with the server's own JSON Schema). MCP
 tools are `external`: when held for approval they are not dry-run (that would
 already act), and approving runs them through the same registry. Results from
 mail and MCP are capped and labelled as untrusted information.
+
+## Health and fitness
+
+The feature is called Health in the UI and `fitness` in the code, because
+`health` is the system status API.
+
+* `body_metrics` (what is measured) and `body_measurements` (one value per
+  metric per day, replaced when logged again; the old value is in the activity
+  log). `exercises`, `workouts` and `workout_sets` hold training. The migration
+  adds starter metrics and exercises. They can be hidden but not deleted, so
+  history always has a name.
+* Values are stored in kg, cm, metres and seconds. The unit choice is a display
+  setting in `app_state`, converted only in `frontend/src/lib/fitness.ts`. A
+  number that was not edited is never converted back, so saving a set in lb
+  does not shift a weight stored in kg.
+* Which numbers a set may hold depends on the exercise's kind (`strength`,
+  `cardio`, `timed`), checked in the service.
+* Repeating a workout copies its sets with `done = false`. Only done sets count
+  in histories, bests and "last time".
+* These tables have their own service (`services/fitness.py`), not the generic
+  entity service: they are not linkable entities and are not in the search index.
 
 ## Key decisions
 
