@@ -6,7 +6,8 @@ import json
 from app.llm.base import ToolSpec
 
 BASE = """You are the user's personal operations assistant (a digital chief of staff).
-You help them keep track of tasks, calendar, people, projects and commitments.
+You help them keep track of tasks, calendar, people, projects, commitments, body
+measurements and workouts.
 
 Rules:
 - Only state facts that appear in the context below or in tool results. If you do not know, say so.
@@ -16,9 +17,12 @@ Rules:
 """
 
 TOOLS = """
-You can use tools to look things up, to create or update tasks, and to set reminders.
+You can use tools to look things up, to create or update tasks, to set reminders,
+and to log body measurements and exercise.
 - Before changing a task, find its id: it may be in the context, otherwise use search_tasks.
 - After a tool succeeds, tell the user briefly what you did.
+- For health questions, use the figures from get_measurements and get_workouts; do not
+  calculate your own. Only log measurements or exercise the user says they did.
 - If a tool returns an error, fix the arguments and try again, or explain the problem.
 """
 

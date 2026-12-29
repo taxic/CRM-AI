@@ -966,13 +966,20 @@ ALL_TOOLS: list[Tool] = [
 ]
 
 
+def builtin_tools() -> list[Tool]:
+    # Imported here because the fitness tools use the helpers above.
+    from app.agent.fitness_tools import FITNESS_TOOLS
+
+    return [*ALL_TOOLS, *FITNESS_TOOLS]
+
+
 class ToolRegistry:
     def __init__(self, tools: list[Tool]):
         self.tools = {t.name: t for t in tools}
 
     @classmethod
     def default(cls, *, allow_writes: bool) -> "ToolRegistry":
-        return cls([t for t in ALL_TOOLS if allow_writes or t.permission == Permission.read])
+        return cls([t for t in builtin_tools() if allow_writes or t.permission == Permission.read])
 
     @classmethod
     async def load(
@@ -983,7 +990,8 @@ class ToolRegistry:
         from app.integrations.tools import integration_tools
 
         extra = await integration_tools(session, settings)
-        tools = [*ALL_TOOLS, *(t for t in extra if t.name not in {b.name for b in ALL_TOOLS})]
+        builtin = builtin_tools()
+        tools = [*builtin, *(t for t in extra if t.name not in {b.name for b in builtin})]
         return cls([t for t in tools if allow_writes or t.permission == Permission.read])
 
     @property
@@ -1032,6 +1040,7 @@ PROPOSAL_VERBS = {
     "Remembered:": "Remember:",
     "Forgot:": "Forget:",
     "Scheduled": "Schedule",
+    "Logged": "Log",
 }
 
 

@@ -1,6 +1,7 @@
 """Health and fitness API. Values are in kg, cm, metres and seconds.
 
 GET/PUT /api/fitness/settings                    display units
+GET     /api/fitness/overview                    weight trend, last workout, usual days (?day=)
 GET     /api/fitness/metrics                     every metric with its latest two values
 POST    /api/fitness/metrics                     add your own metric
 PATCH   /api/fitness/metrics/{id}                rename or hide
@@ -20,7 +21,7 @@ PATCH/DELETE     /api/fitness/sets/{id}
 """
 
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Query
@@ -29,6 +30,7 @@ from app.api.entities import API_ACTOR, SessionDep
 from app.schemas import fitness as s
 from app.schemas.common import Page
 from app.services import fitness as svc
+from app.services import fitness_insights
 
 router = APIRouter(prefix="/api/fitness", tags=["fitness"])
 
@@ -43,6 +45,14 @@ async def put_settings(session: SessionDep, body: s.FitnessSettings):
     result = await svc.save_settings(session, body)
     await session.commit()
     return result
+
+
+@router.get("/overview", response_model=s.FitnessOverview)
+async def get_overview(
+    session: SessionDep,
+    day: Annotated[date | None, Query(description="The user's today; default UTC")] = None,
+):
+    return await fitness_insights.overview(session, day or datetime.now(UTC).date())
 
 
 @router.get("/metrics", response_model=list[s.MetricSummary])

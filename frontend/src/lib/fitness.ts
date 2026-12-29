@@ -104,6 +104,20 @@ export const MUSCLE_LABELS: Record<string, string> = {
   full_body: "Full body",
 };
 
+export interface FitnessOverview {
+  weight: {
+    metric_id: string;
+    name: string;
+    value_kg: number;
+    measured_on: DayKey;
+    change_kg: number | null;
+    since: DayKey | null;
+  } | null;
+  last_workout: { id: string; name: string; performed_on: DayKey; exercises: string[] } | null;
+  workouts_last_7_days: number;
+  usual_days: string[];
+}
+
 const API = "/api/fitness";
 const id_ = encodeURIComponent;
 
@@ -117,6 +131,8 @@ export const getWorkouts = (limit: number, offset = 0) =>
 export const getWorkout = (id: string) => request<WorkoutDetail>(`${API}/workouts/${id_(id)}`);
 export const getLastTime = (workoutId: string, exerciseId: string) =>
   request<ExerciseSession | null>(`${API}/workouts/${id_(workoutId)}/last/${id_(exerciseId)}`);
+
+export const getOverview = (day: DayKey) => request<FitnessOverview>(`${API}/overview`, { query: { day } });
 
 export async function getUnits(): Promise<Units> {
   const res = await request<{ units: Units }>(`${API}/settings`);
@@ -170,6 +186,15 @@ export function changeText(m: Metric, units: Units): string | null {
   const size = trim(Math.abs(diff), 2);
   if (size === "0") return `No change ${since}`;
   return `${diff > 0 ? "+" : "−"}${withUnit(size, metricUnit(m, units))} ${since}`;
+}
+
+/** "−2.1 kg since 28 Nov", or null with a single measurement. */
+export function weightTrend(weight: NonNullable<FitnessOverview["weight"]>, units: Units): string | null {
+  if (weight.change_kg === null || !weight.since) return null;
+  const size = formatQuantity("mass", Math.abs(weight.change_kg), units);
+  const since = `since ${shortDay(weight.since)}`;
+  if (size === "0") return `no change ${since}`;
+  return `${weight.change_kg > 0 ? "+" : "−"}${size} ${unitLabel("mass", units)} ${since}`;
 }
 
 export function formatDuration(seconds: number): string {

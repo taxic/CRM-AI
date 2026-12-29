@@ -15,6 +15,7 @@ import {
   setPayload,
   setUpdatePayload,
   toStored,
+  weightTrend,
   workoutSummary,
   type Metric,
   type SetValues,
@@ -112,6 +113,12 @@ describe("text", () => {
     expect(changeText(m, "metric")).toBe("−0.6 kg since 1 Dec");
     expect(changeText({ ...m, latest: at("2026-12-10", 72) }, "metric")).toBe("No change since 1 Dec");
     expect(changeText({ ...m, previous: null }, "metric")).toBeNull();
+  });
+  it("describes the weight trend for Today", () => {
+    const w = { metric_id: "w", name: "Weight", value_kg: 70, measured_on: "2026-12-28", change_kg: -2, since: "2026-11-28" };
+    expect(weightTrend(w, "metric")).toBe("−2 kg since 28 Nov");
+    expect(weightTrend(w, "imperial")).toBe("−4.4 lb since 28 Nov");
+    expect(weightTrend({ ...w, change_kg: null, since: null }, "metric")).toBeNull();
   });
   it("summarises a workout from what was done", () => {
     const names = new Map([["a", "Squat"], ["b", "Lunge"]]);

@@ -484,6 +484,11 @@ The feature is called Health in the UI and `fitness` in the code, because
   log). `exercises`, `workouts` and `workout_sets` hold training. The migration
   adds starter metrics and exercises. They can be hidden but not deleted, so
   history always has a name.
+* `services/fitness_insights.py` calculates the trend, last workout and usual
+  training days (`GET /api/fitness/overview`), used by Today and by the
+  assistant's context. `agent/fitness_tools.py` holds the four assistant tools.
+  The log tools write the resolved date and unit back into their arguments, so
+  a call approved days later still logs the right day.
 * Values are stored in kg, cm, metres and seconds. The unit choice is a display
   setting in `app_state`, converted only in `frontend/src/lib/fitness.ts`. A
   number that was not edited is never converted back, so saving a set in lb

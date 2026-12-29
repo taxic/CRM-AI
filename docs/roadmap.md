@@ -145,8 +145,8 @@ After the phases: health and fitness tracking (measurements and workouts).
 
 ## Health and fitness known gaps
 
-* The assistant cannot log or read this data yet, and Today only links to it;
-  both come in the next step.
+* The assistant tools are verified with a simulated model only; they need a
+  check with a real one such as qwen3:8b.
 * Logging needs a connection to the server: there is no offline queue.
 * No goals, saved programmes, food, sleep or photos. Importing from a watch or
   Android's Health Connect needs a native Android app.
