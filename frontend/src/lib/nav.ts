@@ -10,6 +10,7 @@ export const NAV_GROUPS: { label: string; links: NavLink[] }[] = [
       { href: "/inbox", label: "Inbox", icon: "inbox" },
       { href: "/tasks", label: "Tasks", icon: "check" },
       { href: "/calendar", label: "Calendar", icon: "calendar" },
+      { href: "/fitness", label: "Health", icon: "heart" },
     ],
   },
   {

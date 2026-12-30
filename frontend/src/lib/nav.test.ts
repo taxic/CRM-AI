@@ -30,7 +30,7 @@ describe("navigation", () => {
   it("lists every section once", () => {
     const hrefs = NAV_GROUPS.flatMap((g) => g.links.map((l) => l.href));
     expect(new Set(hrefs).size).toBe(hrefs.length);
-    expect(hrefs).toHaveLength(10);
+    expect(hrefs).toHaveLength(11);
     for (const t of TAB_BAR) expect(hrefs).toContain(t);
   });
 });

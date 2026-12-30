@@ -14,6 +14,8 @@ the previous one is complete and verified.
 | 7. Integrations | MCP client support and integration management; one integration first (Google Calendar + Gmail, read-only) | **Done** |
 | 8. Intelligence | Prioritisation, briefings, relationship intelligence, follow-ups; assistant on LangGraph (pause for approvals, resume) | **Done** (pending review) |
 
+After the phases: health and fitness tracking (measurements and workouts).
+
 ## Phase 1 known gaps
 
 * No authentication yet (stack binds to localhost only).
@@ -140,3 +142,11 @@ the previous one is complete and verified.
   decided; approvals left pending keep it paused indefinitely.
 * People still have one email address; a contact who writes from two
   addresses is matched on one only.
+
+## Health and fitness known gaps
+
+* The assistant cannot log or read this data yet, and Today only links to it;
+  both come in the next step.
+* Logging needs a connection to the server: there is no offline queue.
+* No goals, saved programmes, food, sleep or photos. Importing from a watch or
+  Android's Health Connect needs a native Android app.

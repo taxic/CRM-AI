@@ -14,6 +14,7 @@ from app.api import (
     automation,
     calendar,
     entities,
+    fitness,
     health,
     integrations,
     intelligence,
@@ -116,6 +117,7 @@ def create_app(
         app.include_router(router)
     app.include_router(integrations.router)
     app.include_router(intelligence.router)
+    app.include_router(fitness.router)
     return app
 
 

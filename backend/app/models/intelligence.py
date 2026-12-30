@@ -154,7 +154,7 @@ class Briefing(IdMixin, TimestampMixin, Base):
 
 class AppState(Base):
     """Small named values the app keeps between runs (e.g. how far the
-    follow-up detector has read). Not user data."""
+    follow-up detector has read) and simple display settings (units)."""
 
     __tablename__ = "app_state"
 
