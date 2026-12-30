@@ -23,6 +23,7 @@ from app.models.enums import CommitmentStatus, EntityType, MemoryKind, MemorySta
 from app.schemas.calendar import CalendarQuery
 from app.services import calendar as calendar_service
 from app.services import entities as svc
+from app.services import fitness, fitness_insights
 from app.services.search import SearchEngine
 
 SECTION_LIMIT = 10
@@ -94,6 +95,10 @@ async def build_snapshot(session: AsyncSession, now: datetime, tz: ZoneInfo) -> 
             .limit(SECTION_LIMIT)
         )
     )
+    health = fitness_insights.as_lines(
+        await fitness_insights.overview(session, today),
+        (await fitness.get_settings(session)).units,
+    )
 
     lines = [
         f"Now: {now.astimezone(tz).strftime('%A %d %B %Y, %H:%M')} ({tz.key}).",
@@ -131,6 +136,7 @@ async def build_snapshot(session: AsyncSession, now: datetime, tz: ZoneInfo) -> 
             + ")"
             for c in commitments
         ),
+        *(["", "Health and training:", *health] if health else []),
     ]
     return ContextSnapshot(
         text="\n".join(lines), open_tasks=open_count, overdue_tasks=overdue_count

@@ -222,3 +222,30 @@ class ExerciseHistory(BaseModel):
     best_on: date | None
     progress: list[ProgressPoint]
     sessions: list[ExerciseSession]  # newest first
+
+
+# --- overview (Today and the assistant) -----------------------------------------
+
+
+class OverviewWeight(BaseModel):
+    metric_id: uuid.UUID
+    name: str
+    value_kg: float
+    measured_on: date
+    # Since about a month earlier; null with a single measurement.
+    change_kg: float | None
+    since: date | None
+
+
+class OverviewWorkout(BaseModel):
+    id: uuid.UUID
+    name: str
+    performed_on: date
+    exercises: list[str]
+
+
+class FitnessOverview(BaseModel):
+    weight: OverviewWeight | None
+    last_workout: OverviewWorkout | None
+    workouts_last_7_days: int
+    usual_days: list[str]

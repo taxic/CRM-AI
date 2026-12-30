@@ -1,8 +1,10 @@
 import Link from "next/link";
+import { HealthCard } from "@/components/HealthCard";
 import { SuggestionList } from "@/components/Suggestions";
 import { listAutomations } from "@/lib/automation";
+import { getOverview, getUnits } from "@/lib/fitness";
 import { getBriefing, listSuggestions, relativeDay, type Briefing, type BriefingCommitment } from "@/lib/intelligence";
-import { formatInstant } from "@/lib/time";
+import { dayKey, formatInstant } from "@/lib/time";
 import { viewerTimeZone } from "@/lib/timezone";
 import { checkFollowUps, rebuildBriefing, scheduleBriefing } from "./actions";
 
@@ -12,10 +14,13 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const params = await searchParams;
   const tz = await viewerTimeZone();
   const now = new Date();
-  const [briefingRes, suggestionsRes, automationsRes] = await Promise.all([
+  const today = dayKey(now, tz);
+  const [briefingRes, suggestionsRes, automationsRes, overviewRes, units] = await Promise.all([
     getBriefing(tz),
     listSuggestions(),
     listAutomations(),
+    getOverview(today),
+    getUnits(),
   ]);
   const scheduled =
     automationsRes.ok && automationsRes.data.items.some((a) => a.action === "briefing" && a.enabled);
@@ -42,9 +47,6 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           </p>
         </div>
         <div className="page-actions">
-          <Link href="/fitness" className="button small">
-            Log health
-          </Link>
           <form action={rebuildBriefing}>
             <button className="button small">{b.summary ? "Refresh" : "Refresh with summary"}</button>
           </form>
@@ -125,6 +127,8 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           </ul>
         </section>
       ) : null}
+
+      <HealthCard overview={overviewRes} units={units} today={today} />
 
       <section className="card" aria-label="Suggested follow-ups">
         <div className="card-head">

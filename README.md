@@ -420,6 +420,16 @@ the history, best set and progress chart of an exercise.
 Everything is stored in kg, cm and km. The switch at the top of the page shows
 and reads lb, inches and miles instead, without changing what is stored.
 
+**The assistant** can log for you ("I weighed 71.4 this morning", "bench press,
+3 sets of 8 at 40 kg") and answer questions ("how has my waist changed since
+October?", "when did I last train legs?"). The app calculates the figures and
+the model only reads them. Exercise logged in chat is added to that day's
+workout. Each chat message also gives the model a short summary: your weight
+trend, last workout and usual training days (weekdays you trained on in at
+least 3 of the last 8 weeks). Like its other changes, what it logs follows
+`ASSISTANT_APPROVAL`. It cannot delete health records. **Today** shows your
+weight and last workout.
+
 The data stays in your own database, but as the app has no login, anyone who
 can open the app can see it.
 
@@ -568,7 +578,8 @@ make restore FILE=backups/opsys-<timestamp>.dump   # replaces all current data
   labelled as outside information, never as instructions; MCP tools are off
   until you switch them on, and those marked "Changes" follow the approvals.
 * The assistant can only use the tools listed at `/api/assistant/status`:
-  read tools, plus create/update task when writes are allowed. It cannot
+  read tools, plus creating and updating tasks, memories and reminders and
+  logging measurements and exercise when writes are allowed. It cannot
   delete anything or edit people, projects or events, and it never sees
   configuration or credentials.
 
